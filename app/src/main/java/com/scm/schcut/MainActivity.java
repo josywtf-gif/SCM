@@ -17,6 +17,12 @@ import android.os.Bundle;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
+import android.view.Window;
+import android.view.WindowManager;
+import android.animation.AnimatorSet;
+import android.animation.ObjectAnimator;
+import android.animation.StateListAnimator;
+import android.view.animation.DecelerateInterpolator;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.widget.*;
@@ -32,7 +38,8 @@ public final class MainActivity extends Activity {
     private SharedPreferences prefs;
     private boolean dark, updateBusy, promptInFlight, shizukuAsked, installAsked, permissionDialog, externalPermission, resumed, tileChanging;
     private boolean monitorChanging, monitorSyncing, monitorPermissionPending, monitorPermissionOnly;
-    private int page, percent=-1;
+    private int page, percent=-1, renderedPage=-1;
+    private UpdatePhase displayedUpdatePhase;
     private enum UpdatePhase { IDLE, CHECKING, AVAILABLE, DOWNLOADING, READY }
     private UpdatePhase updatePhase=UpdatePhase.IDLE;
     private Updater.Release release;
@@ -148,6 +155,21 @@ public final class MainActivity extends Activity {
         if(bold)t.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
         return t;
     }
+    private void pressMotion(View v){
+        StateListAnimator states=new StateListAnimator();
+        for(int i=0;i<2;i++){
+            float scale=i==0?.97f:1f;
+            AnimatorSet set=new AnimatorSet();
+            set.playTogether(ObjectAnimator.ofFloat(v,View.SCALE_X,scale),ObjectAnimator.ofFloat(v,View.SCALE_Y,scale));
+            set.setDuration(i==0?95:170);set.setInterpolator(new DecelerateInterpolator());
+            states.addState(i==0?new int[]{android.R.attr.state_enabled,android.R.attr.state_pressed}:new int[]{},set);
+        }
+        v.setStateListAnimator(states);
+    }
+    private void enterMotion(View v,float offset,long duration){
+        v.setAlpha(0f);v.setTranslationY(dp(offset));
+        v.animate().alpha(1f).translationY(0f).setDuration(duration).setInterpolator(new DecelerateInterpolator(1.6f)).start();
+    }
     private void pad(View v,int p){v.setPadding(dp(p),dp(p),dp(p),dp(p));}
     private void gap(LinearLayout parent,int h){View v=new View(this);parent.addView(v,new LinearLayout.LayoutParams(1,dp(h)));}
     private LinearLayout card(LinearLayout parent){
@@ -158,7 +180,7 @@ public final class MainActivity extends Activity {
         TextView b=text(title,15,primary?selectedText():fg(),true);
         b.setGravity(Gravity.CENTER);b.setMinHeight(dp(50));pad(b,12);
         b.setBackground(glass(primary,25));
-        b.setClickable(true);b.setFocusable(true);b.setOnClickListener(v->action.run());return b;
+        b.setClickable(true);b.setFocusable(true);pressMotion(b);b.setOnClickListener(v->action.run());return b;
     }
     private void addButton(LinearLayout parent,String title,boolean primary,Runnable action){
         gap(parent,12);parent.addView(button(title,primary,action),new LinearLayout.LayoutParams(-1,-2));
@@ -187,6 +209,8 @@ public final class MainActivity extends Activity {
     }
     private void render(){
         if(isFinishing()||isDestroyed()) return;
+        final boolean pageChanged=renderedPage!=page;
+        renderedPage=page;
         if(root!=null) root.setBackground(null);
         root=vertical();if(waves==null) waves=new WaveBackground(dark,getResources().getDisplayMetrics().density);
         root.setBackground(waves);waves.setRunning(resumed);
@@ -224,19 +248,20 @@ public final class MainActivity extends Activity {
         stage.addView(scroll,new FrameLayout.LayoutParams(-1,-1));
         stage.addView(overlayHeader,new FrameLayout.LayoutParams(-1,-2,Gravity.TOP));
         root.addView(stage,new LinearLayout.LayoutParams(-1,0,1));
-        updateText=null;updateCapsule=null;progress=null;
+        updateText=null;updateCapsule=null;progress=null;displayedUpdatePhase=null;
         if(page==0) home();else if(page==1) {settings(); settingsFooter();}else about();
         LinearLayout nav=horizontal();
         String[] names={"⌂  Главная","⚙  Настройки"};
         for(int i=0;i<2;i++){
             final int next=i;TextView b=text(names[i],14,(page==0?0:1)==i?selectedText():muted(),true);b.setGravity(Gravity.CENTER);
             b.setBackground(glass((page==0?0:1)==i,25));
-            b.setMinHeight(dp(49));b.setFocusable(true);b.setOnClickListener(v->{page=next;render();});
+            b.setMinHeight(dp(49));b.setFocusable(true);pressMotion(b);b.setOnClickListener(v->{if(page!=next){page=next;render();}});
             if(i>0) nav.addView(new View(this),new LinearLayout.LayoutParams(dp(12),1));
             nav.addView(b,new LinearLayout.LayoutParams(0,-2,1));
         }
         LinearLayout.LayoutParams np=new LinearLayout.LayoutParams(-1,-2);np.setMargins(dp(20),0,dp(20),dp(12));root.addView(nav,np);
         setContentView(root);
+        if(pageChanged){enterMotion(scroll,8,220);enterMotion(header,4,190);}
         final LinearLayout attachedRoot=root;
         attachedRoot.post(()->{
             if(isDestroyed()||isFinishing()||root!=attachedRoot||!attachedRoot.isAttachedToWindow())return;
@@ -303,25 +328,94 @@ public final class MainActivity extends Activity {
         });
         row.addView(sw);c.addView(row);
         // Clicks on the switch are consumed by the switch; the rest opens options.
-        c.setFocusable(true);c.setClickable(true);c.setOnClickListener(v->showMonitorOptions());
+        c.setFocusable(true);c.setClickable(true);pressMotion(c);c.setOnClickListener(v->showMonitorOptions());
         c.setContentDescription("Настройки показателей мониторинга");
     }
     private String monitorCountLabel(int count){return count+" "+(count==1?"показатель":count<=4?"показателя":"показателей");}
     private void showMonitorOptions(){
-        int mask=MonitorOptions.selected(this);
-        boolean[] checked=new boolean[MonitorOptions.LABELS.length];
-        for(int i=0;i<checked.length;i++)checked[i]=MonitorOptions.has(mask,1<<i);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Показатели мониторинга")
-            .setMultiChoiceItems(MonitorOptions.LABELS,checked,(d,which,on)->{
-                checked[which]=on;
-                boolean any=false;for(boolean value:checked)any|=value;
-                ((AlertDialog)d).getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(any);
-            })
-            .setPositiveButton("Применить",(d,w)->{
-                int selected=0;for(int i=0;i<checked.length;i++)if(checked[i])selected|=1<<i;
-                if(selected!=0){MonitorOptions.save(this,selected);render();}
-            }).setNegativeButton("Отмена",null).create();
-        dialog.show();
+        final int[] selected={MonitorOptions.selected(this)};
+        final android.app.Dialog dialog=new android.app.Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout panel=vertical();
+        panel.setPadding(dp(18),dp(20),dp(18),dp(16));
+        panel.setBackground(gradient(dark?"#D02D2538":"#DEFDF8FC",dark?"#C8221B2E":"#DCEAE2F5",27));
+        panel.addView(text("Показатели мониторинга",21,fg(),true));
+        gap(panel,5);
+        panel.addView(text("Выберите данные для плавающего окна",13,muted(),false));
+        gap(panel,14);
+
+        ScrollView scroll=new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        LinearLayout items=vertical();
+        scroll.addView(items,new ScrollView.LayoutParams(-1,-2));
+        panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        gap(panel,14);
+        LinearLayout actions=horizontal();
+        TextView cancel=button("Отмена",false,dialog::dismiss);
+        TextView apply=button("Применить",true,()->{
+            if(selected[0]==0)return;
+            MonitorOptions.save(this,selected[0]);
+            dialog.dismiss();
+            render();
+        });
+        actions.addView(cancel,new LinearLayout.LayoutParams(0,-2,1));
+        View space=new View(this);actions.addView(space,new LinearLayout.LayoutParams(dp(10),1));
+        actions.addView(apply,new LinearLayout.LayoutParams(0,-2,1));
+        panel.addView(actions,new LinearLayout.LayoutParams(-1,-2));
+
+        for(int i=0;i<MonitorOptions.LABELS.length;i++){
+            final int bit=1<<i;
+            LinearLayout row=horizontal();
+            row.setMinHeight(dp(48));row.setPadding(dp(12),dp(6),dp(10),dp(6));
+            row.setBackground(glass(false,20));
+            TextView label=text(MonitorOptions.LABELS[i],15,fg(),false);
+            row.addView(label,new LinearLayout.LayoutParams(0,-2,1));
+            CheckBox check=new CheckBox(this);
+            check.setChecked(MonitorOptions.has(selected[0],bit));
+            check.setButtonTintList(new ColorStateList(
+                new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},
+                new int[]{accent(),muted()}));
+            check.setContentDescription(MonitorOptions.LABELS[i]);
+            row.addView(check,new LinearLayout.LayoutParams(-2,-2));
+            row.setBackground(glass(check.isChecked(),20));
+            label.setTextColor(check.isChecked()?selectedText():fg());
+            check.setOnCheckedChangeListener((v,on)->{
+                if(on)selected[0]|=bit;else selected[0]&=~bit;
+                row.setBackground(glass(on,20));label.setTextColor(on?selectedText():fg());
+                apply.setEnabled(selected[0]!=0);apply.setAlpha(selected[0]!=0?1f:.45f);
+                label.animate().cancel();label.setAlpha(.65f);label.animate().alpha(1f).setDuration(150).start();
+            });
+            row.setOnClickListener(v->check.toggle());row.setFocusable(true);pressMotion(row);
+            items.addView(row,new LinearLayout.LayoutParams(-1,-2));
+            if(i+1<MonitorOptions.LABELS.length)gap(items,6);
+        }
+        dialog.setContentView(panel);
+        Window window=dialog.getWindow();
+        if(window!=null){
+            window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            window.setDimAmount(.22f);
+            window.setWindowAnimations(R.style.ScmDialogAnimation);
+            if(Build.VERSION.SDK_INT>=31){
+                // System compositor blur; devices may disable it (e.g. power saving).
+                window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
+                WindowManager.LayoutParams lp=window.getAttributes();
+                lp.setBlurBehindRadius(dp(22));window.setAttributes(lp);
+            }
+        }
+        dialog.setCanceledOnTouchOutside(true);
+        showAnimatedDialog(dialog);
+        if(window!=null){
+            android.content.res.Configuration config=getResources().getConfiguration();
+            int width=dp(Math.min(440,Math.max(240,config.screenWidthDp-32)));
+            int maxHeight=dp(Math.max(180,config.screenHeightDp-24));
+            panel.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
+            // Limit height to the available display; the list scrolls in landscape and at large font sizes.
+            int height=Math.min(maxHeight,panel.getMeasuredHeight());
+            window.setLayout(width,height);
+        }
     }
     private void changeMonitor(boolean desired){
         if(monitorChanging)return;
@@ -351,7 +445,7 @@ public final class MainActivity extends Activity {
                 try{externalPermission=true;startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName())));}
                 catch(Exception e){externalPermission=false;monitorPermissionPending=false;toast("Откройте разрешение поверх других приложений в настройках Android");}
             }).setNegativeButton("Позже",(d,w)->{monitorPermissionPending=false;}).create();
-        dialog.setOnDismissListener(d->permissionDialog=false);dialog.show();
+        dialog.setOnDismissListener(d->permissionDialog=false);showAnimatedDialog(dialog);
     }
     private void syncTile(){
         if(!RateController.ready()||RateController.busy()||isDestroyed())return;
@@ -377,7 +471,7 @@ public final class MainActivity extends Activity {
         updateCapsule=new FrameLayout(this);
         updateCapsule.setBackground(glass(true,25));
         updateCapsule.setClipToOutline(true);
-        updateCapsule.setClickable(true);updateCapsule.setFocusable(true);
+        updateCapsule.setClickable(true);updateCapsule.setFocusable(true);pressMotion(updateCapsule);
         // Full-width progress is drawn inside the same fixed-size capsule.
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
         progress.setMax(100);
@@ -421,9 +515,13 @@ public final class MainActivity extends Activity {
         progress.setVisibility(loading?View.VISIBLE:View.INVISIBLE);
         if(loading){
             progress.setIndeterminate(percent<0);
-            if(percent>=0)progress.setProgress(Math.min(100,percent));
+            if(percent>=0)progress.setProgress(Math.min(100,percent),true);
         }else{progress.setIndeterminate(false);progress.setProgress(0);}
-        updateText.setText(label);
+        if(displayedUpdatePhase!=null&&displayedUpdatePhase!=updatePhase){
+            updateText.animate().cancel();updateText.setAlpha(.35f);
+            updateText.animate().alpha(1f).setDuration(170).setInterpolator(new DecelerateInterpolator()).start();
+        }
+        displayedUpdatePhase=updatePhase;updateText.setText(label);
         updateCapsule.setContentDescription(label);
         updateCapsule.setEnabled(updatePhase!=UpdatePhase.CHECKING&&!loading);
     }
@@ -469,7 +567,7 @@ public final class MainActivity extends Activity {
             .setPositiveButton("Открыть Shizuku",(d,w)->openShizuku())
             .setNegativeButton("Позже",null).create();
         dialog.setOnDismissListener(d->{permissionDialog=false;if(!externalPermission)maybePromptPermissions();});
-        dialog.show();
+        showAnimatedDialog(dialog);
     }
     private void openShizuku(){
         Intent i=getPackageManager().getLaunchIntentForPackage("moe.shizuku.privileged.api");
@@ -481,7 +579,7 @@ public final class MainActivity extends Activity {
         installAsked=true;permissionDialog=true;
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Обновления SCM").setMessage("Разрешите установку из SCM, чтобы обновлять приложение напрямую из GitHub.")
             .setPositiveButton("Разрешить",(d,w)->openInstallSettings()).setNegativeButton("Позже",null).create();
-        dialog.setOnDismissListener(d->permissionDialog=false);dialog.show();
+        dialog.setOnDismissListener(d->permissionDialog=false);showAnimatedDialog(dialog);
     }
     private void openInstallSettings(){
         try{externalPermission=true;startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+getPackageName())));}
@@ -539,6 +637,10 @@ public final class MainActivity extends Activity {
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivity(i);
         }catch(Exception e){toast("Не удалось установить: "+e.getMessage());}
+    }
+    private void showAnimatedDialog(android.app.Dialog dialog){
+        Window window=dialog.getWindow();if(window!=null)window.setWindowAnimations(R.style.ScmDialogAnimation);
+        dialog.show();
     }
     private void toast(String msg){Toast.makeText(this,msg,Toast.LENGTH_SHORT).show();}
 }

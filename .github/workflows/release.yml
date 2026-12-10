@@ -113,3 +113,5 @@ jobs:
 # Release: independent touch-through CPU and battery monitoring tile
 
 # Release: reliable monitor tile toggle and immediate overlay teardown
+
+# Release: selectable hardware overlay metrics and independent card click

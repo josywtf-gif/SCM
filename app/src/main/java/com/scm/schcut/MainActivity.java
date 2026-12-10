@@ -367,7 +367,7 @@ public final class MainActivity extends Activity {
         for(int i=0;i<MonitorOptions.LABELS.length;i++){
             final int bit=1<<i;
             LinearLayout row=horizontal();
-            row.setMinHeight(dp(48));row.setPadding(dp(12),dp(6),dp(10),dp(6));
+            row.setMinimumHeight(dp(48));row.setPadding(dp(12),dp(6),dp(10),dp(6));
             row.setBackground(glass(false,20));
             TextView label=text(MonitorOptions.LABELS[i],15,fg(),false);
             row.addView(label,new LinearLayout.LayoutParams(0,-2,1));

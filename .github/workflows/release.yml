@@ -105,3 +105,5 @@ jobs:
 # Release: live refresh mode and active tile snapshot
 
 # Release: translucent title overlay without clipping scrolling cards
+
+# Release: guided 30-second display refresh-rate test

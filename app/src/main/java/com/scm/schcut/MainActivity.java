@@ -97,9 +97,10 @@ public final class MainActivity extends Activity {
     private int color(String s){return Color.parseColor(s);}
     private int bg(){return color(dark?"#17141D":"#FAF8FC");}
     private int surface(){return color(dark?"#773B3048":"#80FFFFFF");}
-    private int fg(){return color(dark?"#F8F1FA":"#26212D");}
-    private int muted(){return color(dark?"#C4B9CA":"#756E80");}
-    private int accent(){return color(dark?"#F5AAD0":"#A83D79");}
+    private int fg(){return color(dark?"#F8F1FA":"#241D2C");}
+    private int muted(){return color(dark?"#C4B9CA":"#51485D");}
+    private int accent(){return color(dark?"#F5AAD0":"#73305D");}
+    private int selectedText(){return color(dark?"#FFFFFF":"#311E40");}
     private GradientDrawable rounded(int fill,float radius){
         GradientDrawable d=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{fill,fill});
         d.setCornerRadius(dp(radius));
@@ -111,7 +112,7 @@ public final class MainActivity extends Activity {
         if(radius>0)d.setStroke(dp(1),color(dark?"#35E9CDFF":"#88FFFFFF"));return d;
     }
     private GradientDrawable glass(boolean selected,int radius){
-        if(selected)return gradient(dark?"#A9C45A9B":"#D9B14E89",dark?"#A77B54C0":"#D98060BD",radius);
+        if(selected)return gradient(dark?"#A9C45A9B":"#D9E5A8D0",dark?"#A77B54C0":"#D9C2A9EB",radius);
         return gradient(dark?"#745E4C6B":"#A6FFFFFF",dark?"#55372E43":"#78E6DDF1",radius);
     }
     private LinearLayout vertical(){LinearLayout v=new LinearLayout(this);v.setOrientation(LinearLayout.VERTICAL);return v;}
@@ -129,7 +130,7 @@ public final class MainActivity extends Activity {
         parent.addView(c,new LinearLayout.LayoutParams(-1,-2));gap(parent,14);return c;
     }
     private TextView button(String title,boolean primary,Runnable action){
-        TextView b=text(title,15,primary?color("#FFFFFF"):fg(),true);
+        TextView b=text(title,15,primary?selectedText():fg(),true);
         b.setGravity(Gravity.CENTER);b.setMinHeight(dp(50));pad(b,12);
         b.setBackground(glass(primary,25));
         b.setClickable(true);b.setFocusable(true);b.setOnClickListener(v->action.run());return b;
@@ -166,7 +167,7 @@ public final class MainActivity extends Activity {
         LinearLayout nav=horizontal();
         String[] names={"⌂  Главная","⚙  Настройки"};
         for(int i=0;i<2;i++){
-            final int next=i;TextView b=text(names[i],14,(page==0?0:1)==i?accent():muted(),true);b.setGravity(Gravity.CENTER);
+            final int next=i;TextView b=text(names[i],14,(page==0?0:1)==i?selectedText():muted(),true);b.setGravity(Gravity.CENTER);
             b.setBackground(glass((page==0?0:1)==i,25));
             b.setMinHeight(dp(49));b.setFocusable(true);b.setOnClickListener(v->{page=next;render();});
             if(i>0) nav.addView(new View(this),new LinearLayout.LayoutParams(dp(12),1));
@@ -182,7 +183,7 @@ public final class MainActivity extends Activity {
         c.setBackground(gradient(dark?"#8D62405B":"#B6FCE2ED",dark?"#77503F70":"#A6ECE4FF",27));
         LinearLayout row=horizontal();
         ImageView icon=new ImageView(this);icon.setImageResource(R.drawable.ic_rate);
-        icon.setBackground(gradient("#C9C96C9D","#C99C77C9",19));pad(icon,12);
+        icon.setBackground(gradient(dark?"#C9C96C9D":"#E99F477F",dark?"#C99C77C9":"#E97750AF",19));pad(icon,12);
         row.addView(icon,new LinearLayout.LayoutParams(dp(54),dp(54)));
         LinearLayout labels=vertical();labels.setPadding(dp(13),0,dp(8),0);
         labels.addView(text("Частота экрана",19,fg(),true));gap(labels,5);
@@ -190,7 +191,7 @@ public final class MainActivity extends Activity {
         row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
         Switch sw=new Switch(this);sw.setChecked(active);sw.setEnabled(!tileChanging);
         sw.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
-        sw.setTrackTintList(ColorStateList.valueOf(active?color("#B45B95"):color("#A49AAA")));
+        sw.setTrackTintList(ColorStateList.valueOf(active?color(dark?"#B45B95":"#874077"):color(dark?"#A49AAA":"#746B80")));
         sw.setContentDescription("Ярлык частоты экрана в шторке");
         sw.setOnClickListener(v->{
             boolean desired=sw.isChecked();
@@ -228,6 +229,7 @@ public final class MainActivity extends Activity {
         updateText=text(updateStatus,14,fg(),false);up.addView(updateText);gap(up,10);
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
         progress.setMax(100);progress.setProgressTintList(ColorStateList.valueOf(accent()));
+        if(!dark)progress.setProgressBackgroundTintList(ColorStateList.valueOf(color("#B8AEC5")));
         progress.setIndeterminate(percent<0);if(percent>=0)progress.setProgress(percent);
         progress.setVisibility(updateBusy||downloaded!=null?View.VISIBLE:View.GONE);
         up.addView(progress,new LinearLayout.LayoutParams(-1,dp(9)));

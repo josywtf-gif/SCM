@@ -175,8 +175,8 @@ public final class MainActivity extends Activity {
     // The short fade avoids a hard rectangular toolbar boundary.
     private GradientDrawable overlayShade(boolean top){
         int rgb=bg()&0x00FFFFFF;
-        int[] alpha=top?new int[]{218,235,244,244,244,244,244,0}
-            :new int[]{0,207,230,230,218};
+        int[] alpha=top?new int[]{138,160,184,184,184,184,174,0}
+            :new int[]{0,128,160,160,138};
         int[] colors=new int[alpha.length];
         for(int i=0;i<alpha.length;i++)colors[i]=(alpha[i]<<24)|rgb;
         return new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,colors);

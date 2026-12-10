@@ -190,14 +190,31 @@ public final class MainActivity extends Activity {
             applySafeInsets(v,insets);
             return insets;
         });
-        // Keep the title outside elastic content and inside the system safe area.
+        // A fixed translucent title overlays the scroll viewport instead of clipping it.
+        // System bar insets remain on root, independently of the elastic scroll.
         header=vertical();
         header.setPadding(dp(20),dp(23),dp(20),0);
-        root.addView(header,new LinearLayout.LayoutParams(-1,-2));
-        ScrollView scroll=new ElasticScrollView(this);
-        scroll.setClipToPadding(true);scroll.setClipChildren(true);
+        header.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            dark?new int[]{0xB3181420,0x96181420,0x00181420}:new int[]{0xCCFAF8FC,0xAAFAF8FC,0x00FAF8FC}));
+        final LinearLayout overlayHeader=header;
+        final ScrollView scroll=new ElasticScrollView(this);
+        scroll.setClipToPadding(false);scroll.setClipChildren(true);
         body=vertical();body.setPadding(dp(20),0,dp(20),dp(20));scroll.addView(body);
-        root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        FrameLayout stage=new FrameLayout(this){
+            @Override protected void onMeasure(int widthSpec,int heightSpec){
+                // Reserve the title's actual measured height before laying out scrolling content,
+                // including larger accessibility font sizes; allow drawing into this padding.
+                overlayHeader.measure(View.MeasureSpec.makeMeasureSpec(View.MeasureSpec.getSize(widthSpec),View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
+                int top=overlayHeader.getMeasuredHeight();
+                if(scroll.getPaddingTop()!=top)scroll.setPadding(0,top,0,0);
+                super.onMeasure(widthSpec,heightSpec);
+            }
+        };
+        stage.setClipChildren(true);
+        stage.addView(scroll,new FrameLayout.LayoutParams(-1,-1));
+        stage.addView(overlayHeader,new FrameLayout.LayoutParams(-1,-2,Gravity.TOP));
+        root.addView(stage,new LinearLayout.LayoutParams(-1,0,1));
         stopLiveRate();liveRateText=null;
         updateText=null;updateCapsule=null;progress=null;
         if(page==0) home();else if(page==1) {settings(); settingsFooter();}else about();

@@ -95,23 +95,5 @@ public final class RateService extends IRateService.Stub {
         }
         throw new IllegalStateException("DisplayManager не подтвердил предпочтительный режим");
     }
-    @Override public String rateSnapshot(int user){
-        if(user<0)throw new IllegalArgumentException("Invalid user");
-        StringBuilder out=new StringBuilder();
-        // Read-only, fixed display-related keys; no arbitrary commands or personal settings.
-        String[] keys={"min_refresh_rate","peak_refresh_rate","user_refresh_rate","miui_refresh_rate",
-            "display_refresh_mode","refresh_rate_mode","refresh_rate","screen_refresh_rate"};
-        for(String table:new String[]{"system","secure","global"}){
-            for(String key:keys){
-                try{
-                    String value=execute(java.util.Arrays.asList("/system/bin/settings","--user",String.valueOf(user),"get",table,key));
-                    if(!"null".equals(value))out.append(table).append('.').append(key).append('=').append(value).append('\n');
-                }catch(Exception e){out.append(table).append('.').append(key).append("=ERROR\n");}
-            }
-        }
-        try{out.append("preferred=").append(execute(java.util.Arrays.asList("/system/bin/cmd","display","get-user-preferred-display-mode","0"))).append('\n');}
-        catch(Exception e){out.append("preferred=ERROR\n");}
-        return out.toString();
-    }
     @Override public void destroy() { System.exit(0); }
 }

@@ -108,8 +108,27 @@ public final class MonitorReader extends IMonitorReader.Stub {
         }catch(Exception ignored){}
         return max;
     }
-    @Override public String sample(){
-        return String.format(Locale.ROOT,"%s|%s",format(cpuTemperature()),format(cpuLoad()));
+    private double gpuLoad(){
+        try{
+            String value=line(new File("/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage")).trim();
+            Matcher match=Pattern.compile("^([0-9]+(?:\\.[0-9]+)?)\\s*%?$").matcher(value);
+            if(match.matches()){double n=Double.parseDouble(match.group(1));if(n>=0&&n<=100)return n;}
+        }catch(Exception ignored){}
+        try{
+            String[] parts=line(new File("/sys/class/kgsl/kgsl-3d0/gpubusy")).trim().split("\\s+");
+            if(parts.length==2){
+                double busy=Double.parseDouble(parts[0]),total=Double.parseDouble(parts[1]);
+                if(total>0&&busy>=0&&busy<=total)return 100*busy/total;
+            }
+        }catch(Exception ignored){}
+        return Double.NaN;
+    }
+    @Override public String sample(int mask){
+        double temp=MonitorOptions.has(mask,MonitorOptions.CPU_TEMP)?cpuTemperature():Double.NaN;
+        double load=Double.NaN;
+        if(MonitorOptions.has(mask,MonitorOptions.CPU_LOAD))load=cpuLoad();else lastCpu=null;
+        double gpu=MonitorOptions.has(mask,MonitorOptions.GPU_LOAD)?gpuLoad():Double.NaN;
+        return format(temp)+"|"+format(load)+"|"+format(gpu);
     }
     private static String format(double v){return Double.isFinite(v)?String.format(Locale.ROOT,"%.0f",v):"—";}
     @Override public void destroy(){System.exit(0);}

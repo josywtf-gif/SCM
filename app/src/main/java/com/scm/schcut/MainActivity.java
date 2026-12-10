@@ -44,6 +44,8 @@ public final class MainActivity extends Activity {
     private WaveBackground waves;
     private TextView updateText, liveRateText;
     private boolean watchingRate;
+    private RateTest rateTest;
+    private TextView headingSubtitle;
     private final DisplayManager.DisplayListener liveRateListener=new DisplayManager.DisplayListener(){
         @Override public void onDisplayAdded(int id){}
         @Override public void onDisplayRemoved(int id){}
@@ -91,7 +93,7 @@ public final class MainActivity extends Activity {
         if(root!=null) render();
         root.post(()->{ if(resumed) { maybePromptPermissions(); syncTile(); } });
     }
-    @Override protected void onPause() { resumed=false; stopLiveRate(); if(waves!=null) waves.setRunning(false); super.onPause(); }
+    @Override protected void onPause() { resumed=false; cancelRateTest(); stopLiveRate(); if(waves!=null) waves.setRunning(false); super.onPause(); }
     @Override protected void onStop() {
         if(!externalPermission && !promptInFlight && !permissionDialog) {
             shizukuAsked=false; installAsked=false;
@@ -103,6 +105,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onSaveInstanceState(Bundle out) { out.putInt("page",page); super.onSaveInstanceState(out); }
     @Override protected void onDestroy() {
+        cancelRateTest();
         stopLiveRate();
         Shizuku.removeRequestPermissionResultListener(permissionListener);
         Shizuku.removeBinderReceivedListener(binderReceived);
@@ -156,7 +159,8 @@ public final class MainActivity extends Activity {
         gap(parent,12);parent.addView(button(title,primary,action),new LinearLayout.LayoutParams(-1,-2));
     }
     private void heading(LinearLayout parent,String title,String subtitle){
-        header.addView(text(title,31,fg(),true));gap(header,5);header.addView(text(subtitle,15,muted(),false));gap(header,22);
+        header.addView(text(title,31,fg(),true));gap(header,5);
+        headingSubtitle=text(subtitle,15,muted(),false);header.addView(headingSubtitle);gap(header,22);
     }
     private void configureWindow(){
         if(Build.VERSION.SDK_INT>=30){
@@ -178,6 +182,7 @@ public final class MainActivity extends Activity {
     }
     private void render(){
         if(isFinishing()||isDestroyed()) return;
+        if(page!=2)cancelRateTest();
         if(root!=null) root.setBackground(null);
         root=vertical();if(waves==null) waves=new WaveBackground(dark,getResources().getDisplayMetrics().density);
         root.setBackground(waves);waves.setRunning(resumed);
@@ -382,21 +387,61 @@ public final class MainActivity extends Activity {
         liveRateText.setText(String.format(java.util.Locale.ROOT,"Сейчас: %.0f Гц • режим %.0f Гц",d.getRefreshRate(),d.getMode().getRefreshRate()));
     }
     private void showRateDiagnostic(){
+        if(rateTest!=null&&rateTest.isRunning()){toast("Тест уже выполняется");return;}
         SharedPreferences reports=getSharedPreferences("rate_compare",MODE_PRIVATE);
         String auto=reports.getString("auto",""),fixed=reports.getString("fixed","");
         String current=reports.getString("current","");
         String summary="Для проверки SCM оставьте действие плитки включённым, закройте шторку и выберите «Текущий режим». Снимки авто и 60 Гц нужны только для сравнения ручных системных настроек.";
         new AlertDialog.Builder(this).setTitle("Диагностика герцовки")
-            .setItems(new String[]{"Текущий режим","Снимок авто"+(auto.isEmpty()?"":" ✓"),"Снимок 60 Гц"+(fixed.isEmpty()?"":" ✓"),"Копировать диагностику"},(d,which)->{
+            .setItems(new String[]{"Текущий режим","Снимок авто"+(auto.isEmpty()?"":" ✓"),"Снимок 60 Гц"+(fixed.isEmpty()?"":" ✓"),"Тест 30 секунд","Копировать результат теста","Копировать диагностику"},(d,which)->{
                 if(which==0)captureRate("current");
                 else if(which==1)captureRate("auto");
                 else if(which==2)captureRate("fixed");
+                else if(which==3)offerRateTest();
+                else if(which==4)copyRateTest();
                 else{
                     String report="CURRENT:\n"+current+"\n\nLAST SCM:\n"+RateController.lastDiagnostic(this)+"\n\nAUTO:\n"+auto+"\n\n60 HZ:\n"+fixed;
                     getSystemService(android.content.ClipboardManager.class).setPrimaryClip(android.content.ClipData.newPlainText("SCM refresh diagnostic",report));
                     toast("Диагностика скопирована");
                 }
             }).setNegativeButton("Закрыть",null).setNeutralButton("Инструкция",(d,w)->new AlertDialog.Builder(this).setMessage(summary).setPositiveButton("OK",null).show()).show();
+    }
+    private void offerRateTest(){
+        if(RateController.busy()){toast("Дождитесь переключения герцовки");return;}
+        if(!RateController.active(this)){toast("Сначала включите 60 Гц плиткой SCM");return;}
+        new AlertDialog.Builder(this).setTitle("Тест 30 секунд")
+            .setMessage("Оставайтесь на экране «О программе».\n\n0–8 с — не трогайте экран.\n8–16 с — касайтесь свободной области.\n16–24 с — прокручивайте карточку вверх и вниз.\n24–30 с — снова не трогайте экран.\n\nПодсказка и таймер будут видны в заголовке. Тест только считывает частоту, ничего не меняя.")
+            .setPositiveButton("Начать",(d,w)->startRateTest()).setNegativeButton("Отмена",null).show();
+    }
+    private void startRateTest(){
+        if(!resumed||page!=2||RateController.busy()||!RateController.active(this))return;
+        if(rateTest!=null&&rateTest.isRunning())return;
+        rateTest=new RateTest(this,new RateTest.Callback(){
+            @Override public void progress(String label){
+                if(page==2&&headingSubtitle!=null)headingSubtitle.setText(label);
+            }
+            @Override public void finished(String report,boolean complete){
+                getSharedPreferences("rate_compare",MODE_PRIVATE).edit().putString("test30",report).apply();
+                if(page==2&&headingSubtitle!=null)headingSubtitle.setText("Информация о SCM");
+                if(complete&&resumed&&!isFinishing()&&!isDestroyed()&&page==2){
+                    new AlertDialog.Builder(MainActivity.this).setTitle("Тест завершён")
+                        .setMessage("Результат сохранён. Скопируйте его для анализа.")
+                        .setPositiveButton("Копировать",(d,w)->copyRateTest()).setNegativeButton("Закрыть",null).show();
+                }
+            }
+        });
+        rateTest.start();
+    }
+    private void cancelRateTest(){if(rateTest!=null)rateTest.cancel();}
+    private void copyRateTest(){
+        String report=getSharedPreferences("rate_compare",MODE_PRIVATE).getString("test30","");
+        if(report.isEmpty()){toast("Сначала выполните тест");return;}
+        getSystemService(android.content.ClipboardManager.class).setPrimaryClip(android.content.ClipData.newPlainText("SCM rate test",report));
+        toast("Результат теста скопирован");
+    }
+    @Override public boolean dispatchTouchEvent(android.view.MotionEvent event){
+        if(rateTest!=null)rateTest.touch(event);
+        return super.dispatchTouchEvent(event);
     }
     private void captureRate(String slot){
         if(!RateController.ready()){requestShizuku();return;}

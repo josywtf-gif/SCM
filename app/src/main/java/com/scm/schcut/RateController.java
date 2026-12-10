@@ -40,10 +40,7 @@ final class RateController {
         try { return Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED; }
         catch (Exception e) { return false; }
     }
-    static String lastDiagnostic(Context c) { return c.getSharedPreferences("rate_diagnostics",Context.MODE_PRIVATE).getString("last",""); }
-    private static void diagnostic(Context c,String s) { c.getSharedPreferences("rate_diagnostics",Context.MODE_PRIVATE).edit().putString("last",s).apply(); }
     private static Display display(Context c) { return c.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY); }
-    private static float measured(Context c) { Display d=display(c);return d==null?0:d.getMode().getRefreshRate(); }
     private static boolean at60(Context c){
         Display d=display(c);
         return d!=null&&Math.abs(d.getMode().getRefreshRate()-60f)<.7f&&Math.abs(d.getRefreshRate()-60f)<.7f;
@@ -93,20 +90,6 @@ final class RateController {
     static void toggle(Context context, Callback callback) { execute(context, 0, callback); }
     static void syncTile(Context context, Callback callback) { execute(context, 1, callback); }
     static void setTile(Context context, boolean enabled, Callback callback) { execute(context, enabled ? 2 : 3, callback); }
-    static void capture(Context context, Callback callback) { execute(context,4,callback); }
-    private static String snapshot(Context c,IRateService s,int user)throws Exception{
-        Display d=display(c);
-        StringBuilder out=new StringBuilder("SCM ").append(BuildConfig.VERSION_NAME).append(" • ")
-            .append(android.os.Build.MANUFACTURER).append(' ').append(android.os.Build.MODEL)
-            .append(" • SDK ").append(android.os.Build.VERSION.SDK_INT).append("\nBuild: ").append(android.os.Build.DISPLAY)
-            .append("\nShizuku UID: ").append(Shizuku.getUid()).append("\nSCM saved: ").append(active(c));
-        if(d!=null){
-            out.append("\nPhysical: ").append(d.getMode().getRefreshRate()).append(" Hz; logical: ").append(d.getRefreshRate()).append(" Hz\nModes:");
-            for(Display.Mode m:d.getSupportedModes())out.append(' ').append(m.getPhysicalWidth()).append('x').append(m.getPhysicalHeight()).append('@').append(m.getRefreshRate());
-        }
-        out.append('\n').append(s.rateSnapshot(user));
-        return out.toString();
-    }
     private static void execute(Context context, int operation, Callback callback) {
         Context c = context.getApplicationContext();
         if (!ready()) { callback.done("Подключите Shizuku в SCM"); return; }
@@ -116,7 +99,7 @@ final class RateController {
             AtomicReference<IRateService> service = new AtomicReference<>();
             CountDownLatch connected = new CountDownLatch(1);
             Shizuku.UserServiceArgs args = new Shizuku.UserServiceArgs(new ComponentName(c, RateService.class))
-                .processNameSuffix("rate").daemon(false).version(6);
+                .processNameSuffix("rate").daemon(false).version(7);
             ServiceConnection connection = new ServiceConnection() {
                 @Override public void onServiceConnected(ComponentName n, IBinder binder) {
                     service.set(IRateService.Stub.asInterface(binder)); connected.countDown();
@@ -129,9 +112,7 @@ final class RateController {
                 IRateService s = service.get();
                 int user = android.os.Process.myUserHandle().hashCode();
                 SharedPreferences p = prefs(c);
-                if (operation == 4) {
-                    message = snapshot(c,s,user);
-                } else if (operation != 0) {
+                if (operation != 0) {
                     boolean present = s.hasTile(user);
                     if (operation == 1) {
                         recordTile(c, present);
@@ -159,9 +140,7 @@ final class RateController {
                     float target=mode60(c);
                     if (target==0) throw new IllegalStateException("Режим 60 Гц не обнаружен");
                     String targetValue=Float.toString(target);
-                    String route="Android";
                     String miui="null",secureUser="null",peak="null",preferred="не запрошен";
-                    float before=measured(c);
                     try {
                         if(isXiaomi()){
                             miui=s.readRate(user,3);
@@ -170,13 +149,11 @@ final class RateController {
                         }
                         boolean threeKeys=isXiaomi()&&isNumericHz(c,peak)&&isNumericHz(c,secureUser)&&isNumericHz(c,miui);
                         if(threeKeys){
-                            route="HyperOS: peak + secure.user + secure.miui";
                             applyXiaomiThreeKeys(s,user,p,peak,secureUser,miui);
                         }else{
                         if(isXiaomi()){
                             // Older HyperOS variants expose a selector (0/1) or literal Hz.
                             if(valid(miui)&&!"null".equals(miui)&&(Float.parseFloat(miui)==0||isNumericHz(c,miui))){
-                                route="HyperOS secure";
                                 if(!p.edit().putString("miui",miui).putBoolean("saved",true).putBoolean("confirmed",false).commit())
                                     throw new IllegalStateException("Не удалось сохранить исходный режим");
                                 if(valid(secureUser)&&!"null".equals(secureUser)){
@@ -190,10 +167,8 @@ final class RateController {
                                 write(s,user,3,"60");
                             }
                         }
-                        route+=" + диапазон Android";
                         applyStandard(c,s,user,p,targetValue);
                         if(isXiaomi()&&!await60(c)&&android.os.Build.VERSION.SDK_INT>=31){
-                            route+=" + DisplayManager";
                             Display d=display(c);Display.Mode mode=d.getMode();
                             preferred=s.preferredMode();
                             if(!p.edit().putString("preferred",preferred).commit())throw new IllegalStateException("Не удалось сохранить исходный режим");
@@ -204,22 +179,11 @@ final class RateController {
                         if(threeKeys&&!threeKeysAt60(s,user))throw new IllegalStateException("HyperOS изменил записанные значения");
                         if(!p.edit().putBoolean("confirmed",true).commit())throw new IllegalStateException("Не удалось сохранить подтверждение");
                     } catch(Exception e) {
-                        String detail="Диагностика 60 Гц: "+android.os.Build.MANUFACTURER+" "+android.os.Build.MODEL
-                            +" • SDK "+android.os.Build.VERSION.SDK_INT+"\n"+route+"\n"
-                            +"До записи: peak="+peak+"; secure.user="+secureUser+"; secure.miui="+miui+"\n"
-                            +"После записи: "+readThreeKeys(s,user)+"\n"
-                            +"Preferred: "+preferred+"\n"
-                            +"До: "+before+" Гц; после: "+measured(c)+" Гц\n"
-                            +e.getMessage();
-                        diagnostic(c,detail);
                         if(active(c)){
                             try{restore(s,user,p);}catch(Exception ignored){throw new IllegalStateException("Не удалось восстановить исходный режим. Нажмите плитку повторно");}
                         }
                         throw e;
                     }
-                    diagnostic(c,"Диагностика 60 Гц: "+android.os.Build.MANUFACTURER+" "+android.os.Build.MODEL
-                        +"\n"+route+"\nДо: "+before+" Гц; после: "+measured(c)+" Гц\n"
-                        +"После записи: "+readThreeKeys(s,user));
                     message = "Режим 60 Гц подтверждён";
                 }
             } catch (Exception e) { message = e.getMessage() == null ? "Ошибка переключения" : e.getMessage(); }
@@ -255,10 +219,6 @@ final class RateController {
     }
     private static boolean numeric60(String value){
         return valid(value)&&!"null".equals(value)&&Float.parseFloat(value)==60f;
-    }
-    private static String readThreeKeys(IRateService s,int user){
-        try{return "peak="+s.readRate(user,1)+"; secure.user="+s.readRate(user,4)+"; secure.miui="+s.readRate(user,3);}
-        catch(Exception e){return "Не удалось прочитать: "+e.getMessage();}
     }
     private static void applyStandard(Context c,IRateService s,int user,SharedPreferences p,String target) throws Exception{
         String min=s.readRate(user,0),peak=s.readRate(user,1);

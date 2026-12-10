@@ -10,7 +10,7 @@ public final class AppService extends IAppService.Stub {
     @Override public void change(int user,String pkg,int action){
         if(user<0||pkg==null||!pkg.matches("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)*")||pkg.length()>255)
             throw new IllegalArgumentException("Неверный пакет или пользователь");
-        if(action!=2&&("android".equals(pkg)||"com.scm.schcut".equals(pkg)||"moe.shizuku.privileged.api".equals(pkg)))
+        if(action!=2&&action!=4&&("android".equals(pkg)||"com.scm.schcut".equals(pkg)||"moe.shizuku.privileged.api".equals(pkg)))
             throw new IllegalArgumentException("Пакет защищён");
         String id=Integer.toString(user);
         switch(action){
@@ -23,6 +23,12 @@ public final class AppService extends IAppService.Stub {
                 String output=execute("/system/bin/pm",action==1?"disable-user":"enable","--user",id,pkg);
                 if(!output.contains("new state: "+expected))
                     throw new IllegalStateException("Android не подтвердил состояние: "+output);
+                return;
+            case 3:
+            case 4:
+                String suspended=execute("/system/bin/pm",action==3?"suspend":"unsuspend","--user",id,pkg);
+                if(!suspended.contains("new suspended state: "+(action==3?"true":"false")))
+                    throw new IllegalStateException("Android не подтвердил заморозку/разморозку: "+suspended);
                 return;
             default:throw new IllegalArgumentException("Неизвестная операция");
         }
@@ -37,7 +43,7 @@ public final class AppService extends IAppService.Stub {
                 String text=new String(out.toByteArray(),StandardCharsets.UTF_8).trim();
                 String lower=text.toLowerCase(java.util.Locale.ROOT);
                 if(p.exitValue()!=0||lower.contains("exception")||lower.startsWith("error")||lower.startsWith("failure"))
-                    throw new IllegalStateException(text);
+                    throw new IllegalStateException(text.isEmpty()?"Код ошибки "+p.exitValue():text);
                 return text;
             }finally{p.destroyForcibly();}
         }catch(Exception e){throw new IllegalStateException(e.getMessage(),e);}

@@ -131,3 +131,5 @@ jobs:
 # Release: stable application scroll position and live package search
 
 # Release: legible frosted edge-to-edge controls and smooth overlay fades
+
+# Release: reversible package suspension and readable package-manager errors

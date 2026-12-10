@@ -421,7 +421,7 @@ public final class MainActivity extends Activity {
         String query=AppSearch.normalize(appsQuery);
         for(AppAccess.Entry app:apps){
             if(!AppSearch.matchesNormalized(query,app.label,app.pkg))continue;
-            if(!app.enabled&&disabledAppsStart<0)disabledAppsStart=filtered.size();
+            if(app.inactive()&&disabledAppsStart<0)disabledAppsStart=filtered.size();
             filtered.add(app);
         }
         visibleApps=filtered;
@@ -510,7 +510,9 @@ public final class MainActivity extends Activity {
             if(item==null&&!visibleApps.isEmpty()){
                 View line=new View(MainActivity.this);line.setBackgroundColor(color(dark?"#44BFB7C8":"#44746B80"));
                 LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(1));lp.setMargins(0,dp(14),0,dp(14));outer.addView(line,lp);
-                outer.addView(text("Отключённые  •  "+(visibleApps.size()-disabledAppsStart),16,muted(),true));
+                boolean hasFrozen=false;
+                for(int j=disabledAppsStart;j<visibleApps.size();j++)if(visibleApps.get(j).frozen){hasFrozen=true;break;}
+                outer.addView(text((hasFrozen?"Отключённые и замороженные":"Отключённые")+"  •  "+(visibleApps.size()-disabledAppsStart),16,muted(),true));
                 gap(outer,8);return outer;
             }
             LinearLayout row=horizontal();row.setBackground(glass(false,23));pad(row,13);
@@ -522,14 +524,14 @@ public final class MainActivity extends Activity {
             AppAccess.Entry app=(AppAccess.Entry)item;
             ImageView image=new ImageView(MainActivity.this);
             image.setImageDrawable(app.icon(getPackageManager()));
-            if(!app.enabled){
+            if(app.inactive()){
                 android.graphics.ColorMatrix gray=new android.graphics.ColorMatrix();gray.setSaturation(0f);
                 image.setColorFilter(new android.graphics.ColorMatrixColorFilter(gray));image.setAlpha(.60f);
                 row.setBackground(rounded(color(dark?"#554B4852":"#70D8D6DB"),23));
             }
             row.addView(image,new LinearLayout.LayoutParams(dp(42),dp(42)));
             LinearLayout labels=vertical();labels.setPadding(dp(12),0,dp(8),0);
-            TextView name=text(app.label,17,app.enabled?fg():muted(),true);name.setMaxLines(2);labels.addView(name);
+            TextView name=text(app.label,17,app.inactive()?muted():fg(),true);name.setMaxLines(2);labels.addView(name);
             TextView pkg=text(app.pkg,12,muted(),false);pkg.setMaxLines(2);
             pkg.setEllipsize(android.text.TextUtils.TruncateAt.END);labels.addView(pkg);
             labels.addView(text((app.system?"Системное • ":"")+app.stateLabel(),13,muted(),false));
@@ -546,15 +548,15 @@ public final class MainActivity extends Activity {
         panel.addView(text(app.pkg,13,muted(),false));gap(panel,6);
         panel.addView(text((app.system?"Системное приложение • ":"")+app.stateLabel(),14,accent(),false));
         if(AppAccess.protectedPackage(app.pkg)){
-            gap(panel,12);panel.addView(text("Защищено: отключение или остановка может лишить доступа к SCM или Android.",14,muted(),false));
-            if(!app.enabled)addButton(panel,"Включить",true,()->{dialog.dismiss();runAppAction(app,AppAccess.ENABLE);});
-        }else{
+            gap(panel,12);panel.addView(text("Защищено: изменение может лишить доступа к SCM или Android.",14,muted(),false));
+        }else if(!app.inactive()){
             if(app.system){gap(panel,12);panel.addView(text("Изменение системного приложения может нарушить работу телефона. Данные не удаляются.",14,muted(),false));}
-            if(app.enabled){
-                addButton(panel,"Остановить",false,()->{dialog.dismiss();confirmAppAction(app,AppAccess.STOP);});
-                addButton(panel,"Отключить",false,()->{dialog.dismiss();confirmAppAction(app,AppAccess.DISABLE);});
-            }else addButton(panel,"Включить",true,()->{dialog.dismiss();runAppAction(app,AppAccess.ENABLE);});
+            addButton(panel,"Остановить",false,()->{dialog.dismiss();confirmAppAction(app,AppAccess.STOP);});
+            addButton(panel,"Отключить",false,()->{dialog.dismiss();confirmAppAction(app,AppAccess.DISABLE);});
+            addButton(panel,"Заморозить",false,()->{dialog.dismiss();confirmAppAction(app,AppAccess.FREEZE);});
         }
+        if(!app.enabled)addButton(panel,"Включить",true,()->{dialog.dismiss();runAppAction(app,AppAccess.ENABLE);});
+        if(app.frozen)addButton(panel,"Разморозить",true,()->{dialog.dismiss();runAppAction(app,AppAccess.UNFREEZE);});
         showGlassDialog(dialog,panel);
     }
     private void confirmAppAction(AppAccess.Entry app,int action){
@@ -562,10 +564,15 @@ public final class MainActivity extends Activity {
         android.app.Dialog dialog=new android.app.Dialog(this);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         LinearLayout panel=glassDialogPanel();
-        String verb=action==AppAccess.STOP?"Остановить":"Отключить";
+        String verb=action==AppAccess.STOP?"Остановить":action==AppAccess.FREEZE?"Заморозить":"Отключить";
         panel.addView(text(verb+" приложение?",21,fg(),true));gap(panel,10);
-        panel.addView(text(app.label+"\n"+(app.system?"Системные функции могут перестать работать. ":"")+
-            (action==AppAccess.STOP?"Остановка завершит процессы приложения.":"Приложение можно снова включить в SCM.")+" Данные сохранятся.",14,muted(),false));
+        boolean updater="com.android.updater".equals(app.pkg)||"com.xiaomi.discover".equals(app.pkg);
+        String risk=app.system?"Системные функции могут перестать работать. ":"";
+        if(updater)risk+="Не рекомендуется блокировать системные обновления: возможны сбои системы и пропуск исправлений безопасности. ";
+        String effect=action==AppAccess.STOP?"Остановка завершит процессы приложения.":
+            action==AppAccess.FREEZE?"Android ограничит запуск и уведомления. Фоновые службы могут продолжать работу. Заморозку можно снять в SCM.":
+            "Приложение можно снова включить в SCM.";
+        panel.addView(text(app.label+"\n"+risk+effect+" Данные сохранятся.",14,muted(),false));
         addButton(panel,verb,true,()->{dialog.dismiss();runAppAction(app,action);});
         addButton(panel,"Отмена",false,dialog::dismiss);
         showGlassDialog(dialog,panel);
@@ -578,9 +585,31 @@ public final class MainActivity extends Activity {
         AppAccess.change(this,app.pkg,action,error->{
             if(isDestroyed()||isFinishing())return;
             appActionBusy=false;
-            toast(error==null?(action==AppAccess.STOP?"Приложение остановлено":action==AppAccess.DISABLE?"Приложение отключено":"Приложение включено"):error);
+            if(error==null){
+                toast(action==AppAccess.STOP?"Приложение остановлено":action==AppAccess.DISABLE?"Приложение отключено":
+                    action==AppAccess.FREEZE?"Приложение заморожено":action==AppAccess.UNFREEZE?"Приложение разморожено":"Приложение включено");
+            }else if(resumed&&page==PAGE_APPS)showAppError(app,action,error);
+            else toast("Не удалось изменить состояние приложения");
             refreshApps();
         });
+    }
+    private void showAppError(AppAccess.Entry app,int action,String error){
+        String lower=error.toLowerCase(java.util.Locale.ROOT);
+        String explanation=lower.contains("securityexception")||lower.contains("permission denial")||lower.contains("cannot disable")?
+            "Прошивка Android не разрешила это действие с правами Shizuku.": "Android не подтвердил выполнение действия.";
+        if(action==AppAccess.DISABLE)explanation+=" Можно отдельно попробовать заморозку, если прошивка её разрешает.";
+        TextView details=text(app.label+"\n"+app.pkg+"\n\n"+explanation+"\n\n"+error,14,fg(),false);
+        details.setTextIsSelectable(true);pad(details,20);
+        ScrollView scroll=new ScrollView(this);scroll.addView(details);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Не удалось изменить приложение")
+            .setView(scroll).setPositiveButton("Закрыть",null)
+            .setNeutralButton("Копировать",(d,which)->{
+                android.content.ClipboardManager clipboard=getSystemService(android.content.ClipboardManager.class);
+                if(clipboard!=null)clipboard.setPrimaryClip(android.content.ClipData.newPlainText("SCM",app.pkg+"\n"+error));
+            }).create();
+        if(action==AppAccess.DISABLE&&!AppAccess.protectedPackage(app.pkg))
+            dialog.setButton(AlertDialog.BUTTON_NEGATIVE,"Заморозить",(d,which)->confirmAppAction(app,AppAccess.FREEZE));
+        showAnimatedDialog(dialog);
     }
     private void home(){
         heading(body,"SCM","Быстрые ярлыки");

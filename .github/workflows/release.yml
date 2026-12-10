@@ -65,3 +65,5 @@ jobs:
         run: rm -f "$RUNNER_TEMP/scm.p12"
 
 # Release: frosted UI and independent tile placement
+
+# Release: animated glass interface and refresh-rate verification

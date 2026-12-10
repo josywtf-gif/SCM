@@ -31,15 +31,19 @@ final class RateController {
         try { return Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED; }
         catch (Exception e) { return false; }
     }
-    private static boolean supports60(Context c) {
+    static String lastDiagnostic(Context c) { return c.getSharedPreferences("rate_diagnostics",Context.MODE_PRIVATE).getString("last",""); }
+    private static void diagnostic(Context c,String s) { c.getSharedPreferences("rate_diagnostics",Context.MODE_PRIVATE).edit().putString("last",s).apply(); }
+    private static Display display(Context c) { return c.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY); }
+    private static float measured(Context c) { Display d=display(c);return d==null?0:d.getMode().getRefreshRate(); }
+    private static float mode60(Context c) {
         Display d = c.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
-        if (d == null) return false;
+        if (d == null) return 0;
         Display.Mode current = d.getMode();
         for (Display.Mode m : d.getSupportedModes()) {
             if (m.getPhysicalWidth() == current.getPhysicalWidth() && m.getPhysicalHeight() == current.getPhysicalHeight()
-                && Math.abs(m.getRefreshRate() - 60f) < 0.6f) return true;
+                && Math.abs(m.getRefreshRate() - 60f) < 0.6f) return m.getRefreshRate();
         }
-        return false;
+        return 0;
     }
     private static void write(IRateService s, int user, int key, String value) throws Exception {
         s.writeRate(user, key, value);
@@ -52,6 +56,7 @@ final class RateController {
         Exception failure = null;
         try { write(s, user, 1, p.getString("peak", "null")); } catch (Exception e) { failure = e; }
         try { write(s, user, 0, p.getString("min", "null")); } catch (Exception e) { failure = e; }
+        if(p.contains("vendor")) { try { write(s,user,2,p.getString("vendor","null")); } catch(Exception e){failure=e;} }
         if (failure != null) throw failure;
         if (!p.edit().clear().commit()) throw new IllegalStateException("Не удалось сохранить состояние");
     }
@@ -71,7 +76,7 @@ final class RateController {
             AtomicReference<IRateService> service = new AtomicReference<>();
             CountDownLatch connected = new CountDownLatch(1);
             Shizuku.UserServiceArgs args = new Shizuku.UserServiceArgs(new ComponentName(c, RateService.class))
-                .processNameSuffix("rate").daemon(false).version(2);
+                .processNameSuffix("rate").daemon(false).version(3);
             ServiceConnection connection = new ServiceConnection() {
                 @Override public void onServiceConnected(ComponentName n, IBinder binder) {
                     service.set(IRateService.Stub.asInterface(binder)); connected.countDown();
@@ -109,22 +114,36 @@ final class RateController {
                     restore(s, user, p);
                     message = "Исходный режим восстановлен";
                 } else {
-                    if (!supports60(c)) throw new IllegalStateException("Режим 60 Гц не обнаружен");
+                    float target=mode60(c);
+                    if (target==0) throw new IllegalStateException("Режим 60 Гц не обнаружен");
+                    String targetValue=Float.toString(target);
                     String min = s.readRate(user, 0);
                     String peak = s.readRate(user, 1);
                     if (!valid(min) || !valid(peak)) throw new IllegalStateException("Не удалось прочитать исходный режим");
                     if (!p.edit().putString("min", min).putString("peak", peak).putBoolean("saved", true).commit())
                         throw new IllegalStateException("Не удалось сохранить исходный режим");
                     try {
-                        write(s, user, 0, "60.0");
-                        write(s, user, 1, "60.0");
+                        write(s, user, 0, targetValue);
+                        write(s, user, 1, targetValue);
+                        if(!await60(c)){
+                            String vendor=s.readRate(user,2);
+                            if(isNumericHz(c,vendor)){
+                                if(!p.edit().putString("vendor",vendor).commit())throw new IllegalStateException("Не удалось сохранить исходный режим");
+                                write(s,user,2,"60");
+                            }
+                            if(!await60(c)) {
+                                throw new IllegalStateException("Прошивка не применила 60 Гц (режим "+measured(c)+" Гц)");
+                            }
+                        }
                     } catch (Exception e) {
+                        diagnostic(c,"Диагностика 60 Гц: "+android.os.Build.MANUFACTURER+" "+android.os.Build.MODEL+" • Android "+android.os.Build.VERSION.SDK_INT+"\n"+e.getMessage());
                         try { restore(s, user, p); } catch (Exception ignored) {
                             throw new IllegalStateException("Нужно повторно нажать для восстановления");
                         }
                         throw e;
                     }
-                    message = "Запрошено 60 Гц";
+                    diagnostic(c,"");
+                    message = "Режим 60 Гц подтверждён";
                 }
             } catch (Exception e) { message = e.getMessage() == null ? "Ошибка переключения" : e.getMessage(); }
             finally {
@@ -137,6 +156,23 @@ final class RateController {
                 callback.done(result);
             });
         });
+    }
+    private static boolean await60(Context c) throws InterruptedException {
+        int confirmed=0;
+        for(int i=0;i<8;i++){
+            Thread.sleep(180);
+            float hz=measured(c);
+            if(Math.abs(hz-60f)<.7f){if(++confirmed>=3)return true;}else confirmed=0;
+        }
+        return false;
+    }
+    // Only use an existing vendor key if its value is an actual supported Hz, never an enum.
+    private static boolean isNumericHz(Context c,String v){
+        if(!valid(v)||"null".equals(v))return false;
+        float hz=Float.parseFloat(v);Display d=display(c);
+        if(hz<30||d==null)return false;
+        for(Display.Mode m:d.getSupportedModes())if(Math.abs(m.getRefreshRate()-hz)<.7f)return true;
+        return false;
     }
     private static boolean valid(String value) {
         return "null".equals(value) || (value != null && value.matches("[0-9]+(\\.[0-9]+)?")

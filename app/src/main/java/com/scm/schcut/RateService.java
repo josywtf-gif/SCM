@@ -12,6 +12,7 @@ public final class RateService extends IRateService.Stub {
     private static String key(int k) {
         if (k == 0) return "min_refresh_rate";
         if (k == 1) return "peak_refresh_rate";
+        if (k == 2) return "user_refresh_rate";
         throw new IllegalArgumentException("Invalid rate key");
     }
     private static String command(int user, String op, String k, String value) {

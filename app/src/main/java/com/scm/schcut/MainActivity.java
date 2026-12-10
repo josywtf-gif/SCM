@@ -33,6 +33,7 @@ public final class MainActivity extends Activity {
     private Updater.Release release;
     private File downloaded;
     private LinearLayout root, body;
+    private WaveBackground waves;
     private TextView updateText, statusText;
     private ProgressBar progress;
     private final ExecutorService updates=Executors.newSingleThreadExecutor();
@@ -69,11 +70,12 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed=true;
+        if(waves!=null) waves.setRunning(true);
         externalPermission=false;
         if(root!=null) render();
         root.post(()->{ if(resumed) { maybePromptPermissions(); syncTile(); } });
     }
-    @Override protected void onPause() { resumed=false; super.onPause(); }
+    @Override protected void onPause() { resumed=false; if(waves!=null) waves.setRunning(false); super.onPause(); }
     @Override protected void onStop() {
         if(!externalPermission && !promptInFlight && !permissionDialog) {
             shizukuAsked=false; installAsked=false;
@@ -81,7 +83,7 @@ public final class MainActivity extends Activity {
         super.onStop();
     }
     @Override public void onBackPressed() {
-        if(page>=2){page=1;render();}else super.onBackPressed();
+        if(page>=2){page=page==3?2:1;render();}else super.onBackPressed();
     }
     @Override protected void onSaveInstanceState(Bundle out) { out.putInt("page",page); super.onSaveInstanceState(out); }
     @Override protected void onDestroy() {
@@ -94,16 +96,23 @@ public final class MainActivity extends Activity {
     private int dp(float d){return (int)(d*getResources().getDisplayMetrics().density+.5f);}
     private int color(String s){return Color.parseColor(s);}
     private int bg(){return color(dark?"#17141D":"#FAF8FC");}
-    private int surface(){return color(dark?"#B3322C3B":"#D9FFFFFF");}
+    private int surface(){return color(dark?"#773B3048":"#80FFFFFF");}
     private int fg(){return color(dark?"#F8F1FA":"#26212D");}
     private int muted(){return color(dark?"#C4B9CA":"#756E80");}
     private int accent(){return color(dark?"#F5AAD0":"#A83D79");}
     private GradientDrawable rounded(int fill,float radius){
-        GradientDrawable d=new GradientDrawable();d.setColor(fill);d.setCornerRadius(dp(radius));if(Color.alpha(fill)<255)d.setStroke(dp(1),color(dark?"#20FFFFFF":"#70FFFFFF"));return d;
+        GradientDrawable d=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{fill,fill});
+        d.setCornerRadius(dp(radius));
+        if(Color.alpha(fill)>0&&Color.alpha(fill)<255)d.setStroke(dp(1),color(dark?"#38E7C7FF":"#72FFFFFF"));return d;
     }
     private GradientDrawable gradient(String a,String b,int radius){
         GradientDrawable d=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{color(a),color(b)});
-        d.setCornerRadius(dp(radius));return d;
+        d.setCornerRadius(dp(radius));
+        if(radius>0)d.setStroke(dp(1),color(dark?"#35E9CDFF":"#88FFFFFF"));return d;
+    }
+    private GradientDrawable glass(boolean selected,int radius){
+        if(selected)return gradient(dark?"#A9C45A9B":"#D9B14E89",dark?"#A77B54C0":"#D98060BD",radius);
+        return gradient(dark?"#745E4C6B":"#A6FFFFFF",dark?"#55372E43":"#78E6DDF1",radius);
     }
     private LinearLayout vertical(){LinearLayout v=new LinearLayout(this);v.setOrientation(LinearLayout.VERTICAL);return v;}
     private LinearLayout horizontal(){LinearLayout v=new LinearLayout(this);v.setOrientation(LinearLayout.HORIZONTAL);v.setGravity(Gravity.CENTER_VERTICAL);return v;}
@@ -116,14 +125,13 @@ public final class MainActivity extends Activity {
     private void pad(View v,int p){v.setPadding(dp(p),dp(p),dp(p),dp(p));}
     private void gap(LinearLayout parent,int h){View v=new View(this);parent.addView(v,new LinearLayout.LayoutParams(1,dp(h)));}
     private LinearLayout card(LinearLayout parent){
-        LinearLayout c=vertical();c.setBackground(rounded(surface(),27));pad(c,19);
-        if(!dark)c.setElevation(dp(2));
+        LinearLayout c=vertical();c.setBackground(glass(false,27));pad(c,19);
         parent.addView(c,new LinearLayout.LayoutParams(-1,-2));gap(parent,14);return c;
     }
     private TextView button(String title,boolean primary,Runnable action){
-        TextView b=text(title,15,primary?color("#FFFFFF"):accent(),true);
+        TextView b=text(title,15,primary?color("#FFFFFF"):fg(),true);
         b.setGravity(Gravity.CENTER);b.setMinHeight(dp(50));pad(b,12);
-        b.setBackground(primary?gradient("#AE508A","#8466C6",22):rounded(color(dark?"#A64B3950":"#CCF9EAF4"),22));
+        b.setBackground(glass(primary,25));
         b.setClickable(true);b.setFocusable(true);b.setOnClickListener(v->action.run());return b;
     }
     private void addButton(LinearLayout parent,String title,boolean primary,Runnable action){
@@ -134,8 +142,11 @@ public final class MainActivity extends Activity {
     }
     private void render(){
         if(isFinishing()||isDestroyed()) return;
-        root=vertical();root.setBackground(gradient(dark?"#17141D":"#FAF8FC",dark?"#211A2B":"#F1EAF8",0));
-        getWindow().setStatusBarColor(bg());getWindow().setNavigationBarColor(bg());
+        if(root!=null) root.setBackground(null);
+        root=vertical();if(waves==null) waves=new WaveBackground(dark,getResources().getDisplayMetrics().density);
+        root.setBackground(waves);waves.setRunning(resumed);
+        getWindow().setStatusBarColor(Color.TRANSPARENT);getWindow().setNavigationBarColor(Color.TRANSPARENT);
+        if(Build.VERSION.SDK_INT>=29){getWindow().setStatusBarContrastEnforced(false);getWindow().setNavigationBarContrastEnforced(false);}
         getWindow().getDecorView().setSystemUiVisibility(dark?0:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         root.setOnApplyWindowInsetsListener((v,insets)->{
             if(Build.VERSION.SDK_INT>=30){
@@ -152,12 +163,13 @@ public final class MainActivity extends Activity {
         root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         updateText=null;progress=null;statusText=null;
         if(page==0) home();else if(page==1) {settings(); settingsFooter();}else if(page==2) about();else updatesPage();
-        LinearLayout nav=horizontal();nav.setBackground(rounded(surface(),28));pad(nav,6);
+        LinearLayout nav=horizontal();
         String[] names={"⌂  Главная","⚙  Настройки"};
         for(int i=0;i<2;i++){
             final int next=i;TextView b=text(names[i],14,(page==0?0:1)==i?accent():muted(),true);b.setGravity(Gravity.CENTER);
-            b.setBackground(rounded((page==0?0:1)==i?color(dark?"#A64C3450":"#CCF9E5F0"):Color.TRANSPARENT,24));
+            b.setBackground(glass((page==0?0:1)==i,25));
             b.setMinHeight(dp(49));b.setFocusable(true);b.setOnClickListener(v->{page=next;render();});
+            if(i>0) nav.addView(new View(this),new LinearLayout.LayoutParams(dp(12),1));
             nav.addView(b,new LinearLayout.LayoutParams(0,-2,1));
         }
         LinearLayout.LayoutParams np=new LinearLayout.LayoutParams(-1,-2);np.setMargins(dp(20),0,dp(20),dp(12));root.addView(nav,np);
@@ -167,10 +179,10 @@ public final class MainActivity extends Activity {
         heading(body,"SCM","Быстрые ярлыки");
         boolean active=RateController.tilePresent(this);
         LinearLayout c=card(body);
-        c.setBackground(gradient(dark?"#C4513248":"#DEFCE2ED",dark?"#C434304D":"#DEECE4FF",27));
+        c.setBackground(gradient(dark?"#8D62405B":"#B6FCE2ED",dark?"#77503F70":"#A6ECE4FF",27));
         LinearLayout row=horizontal();
         ImageView icon=new ImageView(this);icon.setImageResource(R.drawable.ic_rate);
-        icon.setBackground(gradient("#C96C9D","#9C77C9",19));pad(icon,12);
+        icon.setBackground(gradient("#C9C96C9D","#C99C77C9",19));pad(icon,12);
         row.addView(icon,new LinearLayout.LayoutParams(dp(54),dp(54)));
         LinearLayout labels=vertical();labels.setPadding(dp(13),0,dp(8),0);
         labels.addView(text("Частота экрана",19,fg(),true));gap(labels,5);
@@ -204,16 +216,14 @@ public final class MainActivity extends Activity {
         options.addView(night,new LinearLayout.LayoutParams(0,-2,1));theme.addView(options);
     }
     private void settingsFooter(){
-        LinearLayout foot=vertical();foot.setBackground(rounded(surface(),27));pad(foot,9);
-        foot.addView(button("Обновления GitHub   ›",false,()->{page=3;render();}),new LinearLayout.LayoutParams(-1,-2));
-        gap(foot,6);
+        LinearLayout foot=vertical();
         foot.addView(button("О программе   •   "+BuildConfig.VERSION_NAME+"   ›",false,()->{page=2;render();}),new LinearLayout.LayoutParams(-1,-2));
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(dp(20),dp(6),dp(20),dp(12));root.addView(foot,lp);
     }
     private void updatesPage(){
         heading(body,"Обновления","GitHub • SCM");
         LinearLayout up=card(body);
-        up.addView(text("Обновления GitHub",19,fg(),true));gap(up,7);
+        up.addView(text("Обновления",19,fg(),true));gap(up,7);
         up.addView(text("Установлена версия "+BuildConfig.VERSION_NAME,14,muted(),false));gap(up,12);
         updateText=text(updateStatus,14,fg(),false);up.addView(updateText);gap(up,10);
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
@@ -229,7 +239,7 @@ public final class MainActivity extends Activity {
             else if(release!=null) addButton(up,"Скачать "+release.name,true,this::download);
             addButton(up,"Проверить обновления",false,this::check);
         }
-        addButton(body,"Назад",false,()->{page=1;render();});
+        addButton(body,"Назад",false,()->{page=2;render();});
     }
     private void about(){
         heading(body,"О программе","Информация о SCM");
@@ -237,10 +247,13 @@ public final class MainActivity extends Activity {
         ImageView image=new ImageView(this);image.setImageResource(R.drawable.ic_scm);
         c.addView(image,new LinearLayout.LayoutParams(dp(108),dp(108)));
         gap(c,10);c.addView(text("SCM",32,fg(),true));gap(c,7);
-        TextView version=text("Версия "+BuildConfig.VERSION_NAME,15,accent(),true);pad(version,12);version.setBackground(rounded(color(dark?"#A64B3950":"#CCF9EAF4"),20));c.addView(version);
+        TextView version=text("Версия "+BuildConfig.VERSION_NAME,15,accent(),true);pad(version,12);version.setBackground(glass(false,20));c.addView(version);
         gap(c,20);c.addView(text("Создатель: josywtf",17,fg(),true));gap(c,8);
         c.addView(text("Ярлыки быстрых настроек Android",14,muted(),false));
-        addButton(c,"GitHub",true,()->startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/"+Updater.REPO))));
+        String diagnostic=RateController.lastDiagnostic(this);
+        if(!diagnostic.isEmpty()){gap(c,12);TextView info=text(diagnostic,12,muted(),false);info.setTextIsSelectable(true);c.addView(info);}
+        addButton(c,"Обновления",true,()->{page=3;render();});
+        addButton(c,"GitHub",false,()->startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/"+Updater.REPO))));
         addButton(c,"Назад",false,()->{page=1;render();});
     }
     private void changeTheme(boolean value){

@@ -117,3 +117,5 @@ jobs:
 # Release: selectable hardware overlay metrics and independent card click
 
 # Release: frosted monitor dialog, background blur and responsive UI motion
+
+# Release: fix monitor dialog minimum-height compilation error

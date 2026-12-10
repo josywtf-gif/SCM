@@ -7,18 +7,19 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.concurrent.TimeUnit;
 
-// Only SCM's own tile and the two display settings are exposed.
+// Only SCM's own tile and allowlisted display settings are exposed.
 public final class RateService extends IRateService.Stub {
     private static String key(int k) {
         if (k == 0) return "min_refresh_rate";
         if (k == 1) return "peak_refresh_rate";
         if (k == 2) return "user_refresh_rate";
+        if (k == 3) return "miui_refresh_rate";
         throw new IllegalArgumentException("Invalid rate key");
     }
-    private static String command(int user, String op, String k, String value) {
+    private static String command(int user, String op, int k, String value) {
         if (user < 0) throw new IllegalArgumentException("Invalid user");
         ArrayList<String> cmd = new ArrayList<>();
-        Collections.addAll(cmd, "/system/bin/settings", "--user", String.valueOf(user), op, "system", k);
+        Collections.addAll(cmd, "/system/bin/settings", "--user", String.valueOf(user), op, k == 3 ? "secure" : "system", key(k));
         if (value != null) cmd.add(value);
         return execute(cmd);
     }
@@ -41,14 +42,14 @@ public final class RateService extends IRateService.Stub {
         } catch (Exception e) { throw new IllegalStateException("Settings: " + e.getMessage()); }
     }
     @Override public String readRate(int user, int k) {
-        return command(user, "get", key(k), null);
+        return command(user, "get", k, null);
     }
     @Override public void writeRate(int user, int k, String value) {
-        if ("null".equals(value)) { command(user, "delete", key(k), null); return; }
+        if ("null".equals(value)) { command(user, "delete", k, null); return; }
         if (value == null || !value.matches("[0-9]+(\\.[0-9]+)?")) throw new IllegalArgumentException("Invalid rate");
         float hz = Float.parseFloat(value);
         if (!Float.isFinite(hz) || hz < 0 || hz > 1000) throw new IllegalArgumentException("Invalid rate");
-        command(user, "put", key(k), value);
+        command(user, "put", k, value);
     }
     private static final String COMPONENT = "com.scm.schcut/com.scm.schcut.RefreshTile";
     @Override public boolean hasTile(int user) {

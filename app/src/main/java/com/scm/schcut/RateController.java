@@ -54,9 +54,10 @@ final class RateController {
     }
     private static void restore(IRateService s, int user, SharedPreferences p) throws Exception {
         Exception failure = null;
-        try { write(s, user, 1, p.getString("peak", "null")); } catch (Exception e) { failure = e; }
-        try { write(s, user, 0, p.getString("min", "null")); } catch (Exception e) { failure = e; }
+        try { if(p.contains("peak")) write(s, user, 1, p.getString("peak", "null")); } catch (Exception e) { failure = e; }
+        try { if(p.contains("min")) write(s, user, 0, p.getString("min", "null")); } catch (Exception e) { failure = e; }
         if(p.contains("vendor")) { try { write(s,user,2,p.getString("vendor","null")); } catch(Exception e){failure=e;} }
+        if(p.contains("miui")) { try { write(s,user,3,p.getString("miui","null")); } catch(Exception e){failure=e;} }
         if (failure != null) throw failure;
         if (!p.edit().clear().commit()) throw new IllegalStateException("Не удалось сохранить состояние");
     }
@@ -76,7 +77,7 @@ final class RateController {
             AtomicReference<IRateService> service = new AtomicReference<>();
             CountDownLatch connected = new CountDownLatch(1);
             Shizuku.UserServiceArgs args = new Shizuku.UserServiceArgs(new ComponentName(c, RateService.class))
-                .processNameSuffix("rate").daemon(false).version(3);
+                .processNameSuffix("rate").daemon(false).version(4);
             ServiceConnection connection = new ServiceConnection() {
                 @Override public void onServiceConnected(ComponentName n, IBinder binder) {
                     service.set(IRateService.Stub.asInterface(binder)); connected.countDown();
@@ -117,28 +118,38 @@ final class RateController {
                     float target=mode60(c);
                     if (target==0) throw new IllegalStateException("Режим 60 Гц не обнаружен");
                     String targetValue=Float.toString(target);
-                    String min = s.readRate(user, 0);
-                    String peak = s.readRate(user, 1);
-                    if (!valid(min) || !valid(peak)) throw new IllegalStateException("Не удалось прочитать исходный режим");
-                    if (!p.edit().putString("min", min).putString("peak", peak).putBoolean("saved", true).commit())
-                        throw new IllegalStateException("Не удалось сохранить исходный режим");
+                    String route="Android";
+                    String miui="null";
                     try {
-                        write(s, user, 0, targetValue);
-                        write(s, user, 1, targetValue);
-                        if(!await60(c)){
-                            String vendor=s.readRate(user,2);
-                            if(isNumericHz(c,vendor)){
-                                if(!p.edit().putString("vendor",vendor).commit())throw new IllegalStateException("Не удалось сохранить исходный режим");
-                                write(s,user,2,"60");
+                        if(isXiaomi()){
+                            miui=s.readRate(user,3);
+                            // Only change an existing, plausible rate key. Never create vendor settings.
+                            if(valid(miui)&&!"null".equals(miui)&&Float.parseFloat(miui)>=30&&Float.parseFloat(miui)<=240){
+                                route="HyperOS secure.miui_refresh_rate";
+                                if(!p.edit().putString("miui",miui).putBoolean("saved",true).commit())
+                                    throw new IllegalStateException("Не удалось сохранить исходный режим");
+                                write(s,user,3,"60");
+                                if(!await60(c)){
+                                    // Keep the vendor limit and try the standard range only if needed.
+                                    route+=" + Android";
+                                    applyStandard(c,s,user,p,targetValue);
+                                }
+                            } else {
+                                route="Android (ключ HyperOS отсутствует или неизвестен)";
+                                applyStandard(s,user,p,targetValue);
                             }
-                            if(!await60(c)) {
-                                throw new IllegalStateException("Прошивка не применила 60 Гц (режим "+measured(c)+" Гц)");
-                            }
-                        }
+                        } else applyStandard(s,user,p,targetValue);
+                        if(!await60(c)) throw new IllegalStateException("Прошивка не применила 60 Гц");
                     } catch (Exception e) {
-                        diagnostic(c,"Диагностика 60 Гц: "+android.os.Build.MANUFACTURER+" "+android.os.Build.MODEL+" • Android "+android.os.Build.VERSION.SDK_INT+"\n"+e.getMessage());
-                        try { restore(s, user, p); } catch (Exception ignored) {
-                            throw new IllegalStateException("Нужно повторно нажать для восстановления");
+                        String detail="Диагностика 60 Гц: "+android.os.Build.MANUFACTURER+" "+android.os.Build.MODEL
+                            +" • SDK "+android.os.Build.VERSION.SDK_INT+"\n"+route+"\n"
+                            +"Исходный miui_refresh_rate: "+miui+" • текущий режим: "+measured(c)+" Гц\n"
+                            +"Shizuku UID: "+Shizuku.getUid()+"\n"+e.getMessage();
+                        diagnostic(c,detail);
+                        if(active(c)) {
+                            try { restore(s, user, p); } catch (Exception ignored) {
+                                throw new IllegalStateException("Нужно повторно нажать для восстановления");
+                            }
                         }
                         throw e;
                     }
@@ -156,6 +167,25 @@ final class RateController {
                 callback.done(result);
             });
         });
+    }
+    private static boolean isXiaomi(){
+        String m=android.os.Build.MANUFACTURER.toLowerCase(java.util.Locale.ROOT);
+        String b=android.os.Build.BRAND.toLowerCase(java.util.Locale.ROOT);
+        return m.equals("xiaomi")||b.equals("xiaomi")||b.equals("redmi")||b.equals("poco");
+    }
+    private static void applyStandard(Context c,IRateService s,int user,SharedPreferences p,String target) throws Exception{
+        String min=s.readRate(user,0),peak=s.readRate(user,1);
+        if(!valid(min)||!valid(peak))throw new IllegalStateException("Не удалось прочитать исходный режим");
+        if(!p.edit().putString("min",min).putString("peak",peak).putBoolean("saved",true).commit())
+            throw new IllegalStateException("Не удалось сохранить исходный режим");
+        write(s,user,0,target);write(s,user,1,target);
+        if(!isXiaomi()&&!await60(c)){
+            String vendor=s.readRate(user,2);
+            if(isNumericHz(c,vendor)){
+                if(!p.edit().putString("vendor",vendor).commit())throw new IllegalStateException("Не удалось сохранить исходный режим");
+                write(s,user,2,"60");
+            }
+        }
     }
     private static boolean await60(Context c) throws InterruptedException {
         int confirmed=0;

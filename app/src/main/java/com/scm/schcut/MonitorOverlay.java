@@ -31,6 +31,18 @@ public final class MonitorOverlay extends Service {
     private WindowManager.LayoutParams params;
     private boolean running,screenOn,registered;
     private int generation;
+    private SharedPreferences options;
+    private int mask=MonitorOptions.DEFAULT;
+    private String cpu="—",load="—",gpu="—";
+    private final SharedPreferences.OnSharedPreferenceChangeListener metricsChanged=(prefs,key)->{
+        if(MonitorOptions.KEY.equals(key)&&running){
+            mask=MonitorOptions.selected(this);
+            if(!MonitorOptions.has(mask,MonitorOptions.CPU_TEMP))cpu="—";
+            if(!MonitorOptions.has(mask,MonitorOptions.CPU_LOAD))load="—";
+            if(!MonitorOptions.has(mask,MonitorOptions.GPU_LOAD))gpu="—";
+            if(screenOn)renderMetrics();
+        }
+    };
     static boolean active(){return active;}
     static boolean starting(){return starting;}
     static void start(Context c){
@@ -102,7 +114,8 @@ public final class MonitorOverlay extends Service {
             view=new TextView(windowContext);view.setTextColor(Color.WHITE);view.setTextSize(12);
             view.setTypeface(Typeface.MONOSPACE,Typeface.BOLD);view.setIncludeFontPadding(false);
             view.setPadding(dp(7),dp(5),dp(7),dp(5));view.setLineSpacing(dp(2),1);
-            view.setText("CPU  — °C\nАКБ  — °C\nCPU  — %");
+            mask=MonitorOptions.selected(this);
+            cpu=load=gpu="—";renderMetrics();
             GradientDrawable bg=new GradientDrawable();bg.setColor(0xE8171420);bg.setCornerRadius(dp(8));view.setBackground(bg);
             view.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             params=new WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT,WindowManager.LayoutParams.WRAP_CONTENT,
@@ -115,6 +128,7 @@ public final class MonitorOverlay extends Service {
             if(Build.VERSION.SDK_INT>=30){params.setFitInsetsTypes(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());params.setFitInsetsIgnoringVisibility(true);}
             wm.addView(view,params);
             running=true;active=true;starting=false;clearWatchdog();notifyTile(this);
+            options=MonitorOptions.prefs(this);options.registerOnSharedPreferenceChangeListener(metricsChanged);
             IntentFilter filter=new IntentFilter();filter.addAction(Intent.ACTION_SCREEN_OFF);filter.addAction(Intent.ACTION_SCREEN_ON);
             if(Build.VERSION.SDK_INT>=33)registerReceiver(screen,filter,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(screen,filter);
             registered=true;
@@ -133,23 +147,75 @@ public final class MonitorOverlay extends Service {
     }
     private void resumeSampling(){
         if(screenOn)return;
-        screenOn=true;generation++;MonitorAccess.retain(true);
+        screenOn=true;generation++;
         if(view!=null)view.setVisibility(View.VISIBLE);tick();
     }
     private void tick(){
         if(!running||!screenOn)return;
         if(!Settings.canDrawOverlays(this)){stopSelf();return;}
         int ticket=generation;
-        MonitorAccess.sample(this,result->{
+        int requested=MonitorOptions.selected(this);
+        mask=requested;
+        if((requested&MonitorOptions.REMOTE)==0){
+            MonitorAccess.retain(false);
+            renderMetrics();main.postDelayed(this::tick,2000);return;
+        }
+        MonitorAccess.retain(true);
+        MonitorAccess.sample(this,requested,result->{
             if(!running||!screenOn||ticket!=generation||view==null)return;
-            String[] v=result.split("\\|",-1);
-            String cpu=v.length==2?v[0]:"—",load=v.length==2?v[1]:"—";
-            Intent battery=registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
-            int t=battery==null?Integer.MIN_VALUE:battery.getIntExtra(BatteryManager.EXTRA_TEMPERATURE,Integer.MIN_VALUE);
-            String bat=t==Integer.MIN_VALUE?"—":String.format(java.util.Locale.ROOT,"%.1f",t/10.0);
-            view.setText("CPU  "+cpu+" °C\nАКБ  "+bat+" °C\nCPU  "+load+" %");
+            String[] values=result.split("\\|",-1);
+            mask=MonitorOptions.selected(this);
+            if(values.length==3){
+                if(MonitorOptions.has(requested&mask,MonitorOptions.CPU_TEMP))cpu=values[0];
+                if(MonitorOptions.has(requested&mask,MonitorOptions.CPU_LOAD))load=values[1];
+                if(MonitorOptions.has(requested&mask,MonitorOptions.GPU_LOAD))gpu=values[2];
+            }else cpu=load=gpu="—";
+            renderMetrics();
             main.postDelayed(this::tick,2000);
         });
+    }
+    private static void metric(StringBuilder out,String name,String value){
+        if(out.length()>0)out.append('\n');
+        out.append(name).append("  ").append(value);
+    }
+    private void renderMetrics(){
+        if(view==null)return;
+        StringBuilder out=new StringBuilder();
+        if(MonitorOptions.has(mask,MonitorOptions.CPU_TEMP))metric(out,"CPU",cpu+" °C");
+        Intent battery=null;
+        if((mask&(MonitorOptions.BAT_TEMP|MonitorOptions.POWER))!=0)
+            battery=registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        if(MonitorOptions.has(mask,MonitorOptions.BAT_TEMP)){
+            int t=battery==null?Integer.MIN_VALUE:battery.getIntExtra(BatteryManager.EXTRA_TEMPERATURE,Integer.MIN_VALUE);
+            metric(out,"АКБ",t==Integer.MIN_VALUE?"— °C":String.format(java.util.Locale.ROOT,"%.1f °C",t/10.0));
+        }
+        if(MonitorOptions.has(mask,MonitorOptions.CPU_LOAD))metric(out,"CPU",load+" %");
+        if(MonitorOptions.has(mask,MonitorOptions.GPU_LOAD))metric(out,"GPU",gpu+" %");
+        if(MonitorOptions.has(mask,MonitorOptions.RAM)){
+            ActivityManager.MemoryInfo info=new ActivityManager.MemoryInfo();
+            getSystemService(ActivityManager.class).getMemoryInfo(info);
+            metric(out,"RAM",info.totalMem>0?String.format(java.util.Locale.ROOT,"%.1f ГБ",Math.max(0,info.totalMem-info.availMem)/1073741824.0):"—");
+        }
+        if(MonitorOptions.has(mask,MonitorOptions.POWER)){
+            int voltage=battery==null?0:battery.getIntExtra(BatteryManager.EXTRA_VOLTAGE,0);
+            int current=getSystemService(BatteryManager.class).getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);
+            String watts=voltage>0&&current!=Integer.MIN_VALUE?String.format(java.util.Locale.ROOT,"%+.1f Вт",current*(double)voltage/1e9):"— Вт";
+            metric(out,"АКБ",watts);
+        }
+        if(MonitorOptions.has(mask,MonitorOptions.HZ)){
+            Display d=getSystemService(android.hardware.display.DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
+            metric(out,"Экран",d==null?"— Гц":String.format(java.util.Locale.ROOT,"%.0f Гц",d.getRefreshRate()));
+        }
+        if(MonitorOptions.has(mask,MonitorOptions.THERMAL)){
+            String status="—";
+            if(Build.VERSION.SDK_INT>=29){
+                int level=getSystemService(PowerManager.class).getCurrentThermalStatus();
+                String[] names={"норма","лёгкий","средний","сильный","критич.","аварийный","отключение"};
+                if(level>=0&&level<names.length)status=names[level];
+            }
+            metric(out,"Нагрев",status);
+        }
+        view.setText(out.toString());
     }
     @Override public void onConfigurationChanged(Configuration c){
         super.onConfigurationChanged(c);
@@ -159,7 +225,9 @@ public final class MonitorOverlay extends Service {
         }
     }
     private void releaseWindow(){
-        running=false;pauseSampling();
+        running=false;
+        if(options!=null){options.unregisterOnSharedPreferenceChangeListener(metricsChanged);options=null;}
+        pauseSampling();
         if(registered){unregisterReceiver(screen);registered=false;}
         if(view!=null&&wm!=null){try{wm.removeViewImmediate(view);}catch(RuntimeException ignored){}view=null;}
     }

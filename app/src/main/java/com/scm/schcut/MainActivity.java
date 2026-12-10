@@ -16,6 +16,10 @@ import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.view.Gravity;
+import android.view.Display;
+import android.hardware.display.DisplayManager;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -38,7 +42,13 @@ public final class MainActivity extends Activity {
     private File downloaded;
     private LinearLayout root, header, body;
     private WaveBackground waves;
-    private TextView updateText;
+    private TextView updateText, liveRateText;
+    private boolean watchingRate;
+    private final DisplayManager.DisplayListener liveRateListener=new DisplayManager.DisplayListener(){
+        @Override public void onDisplayAdded(int id){}
+        @Override public void onDisplayRemoved(int id){}
+        @Override public void onDisplayChanged(int id){if(id==Display.DEFAULT_DISPLAY)refreshLiveRate();}
+    };
     private FrameLayout updateCapsule;
     private ProgressBar progress;
     private final ExecutorService updates=Executors.newSingleThreadExecutor();
@@ -81,7 +91,7 @@ public final class MainActivity extends Activity {
         if(root!=null) render();
         root.post(()->{ if(resumed) { maybePromptPermissions(); syncTile(); } });
     }
-    @Override protected void onPause() { resumed=false; if(waves!=null) waves.setRunning(false); super.onPause(); }
+    @Override protected void onPause() { resumed=false; stopLiveRate(); if(waves!=null) waves.setRunning(false); super.onPause(); }
     @Override protected void onStop() {
         if(!externalPermission && !promptInFlight && !permissionDialog) {
             shizukuAsked=false; installAsked=false;
@@ -93,6 +103,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onSaveInstanceState(Bundle out) { out.putInt("page",page); super.onSaveInstanceState(out); }
     @Override protected void onDestroy() {
+        stopLiveRate();
         Shizuku.removeRequestPermissionResultListener(permissionListener);
         Shizuku.removeBinderReceivedListener(binderReceived);
         Shizuku.removeBinderDeadListener(binderDead);
@@ -187,6 +198,7 @@ public final class MainActivity extends Activity {
         scroll.setClipToPadding(true);scroll.setClipChildren(true);
         body=vertical();body.setPadding(dp(20),0,dp(20),dp(20));scroll.addView(body);
         root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        stopLiveRate();liveRateText=null;
         updateText=null;updateCapsule=null;progress=null;
         if(page==0) home();else if(page==1) {settings(); settingsFooter();}else about();
         LinearLayout nav=horizontal();
@@ -324,6 +336,8 @@ public final class MainActivity extends Activity {
         TextView version=text("Версия "+BuildConfig.VERSION_NAME,15,accent(),true);pad(version,12);version.setBackground(glass(false,20));c.addView(version);
         gap(c,20);c.addView(text("Создатель: josywtf",17,fg(),true));gap(c,8);
         c.addView(text("Ярлыки быстрых настроек Android",14,muted(),false));
+        gap(c,12);liveRateText=text("",14,fg(),true);liveRateText.setMinHeight(dp(24));c.addView(liveRateText);
+        startLiveRate();
         String diagnostic=RateController.lastDiagnostic(this);
         if(!diagnostic.isEmpty()){gap(c,12);TextView info=text(diagnostic,12,muted(),false);info.setTextIsSelectable(true);c.addView(info);}
         addUpdateCapsule(c);
@@ -331,31 +345,57 @@ public final class MainActivity extends Activity {
         addButton(c,"GitHub",false,()->startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/"+Updater.REPO))));
         addButton(c,"Назад",false,()->{page=1;render();});
     }
+    private void startLiveRate(){
+        refreshLiveRate();
+        if(resumed&&!watchingRate){
+            getSystemService(DisplayManager.class).registerDisplayListener(liveRateListener,new Handler(Looper.getMainLooper()));
+            watchingRate=true;
+        }
+    }
+    private void stopLiveRate(){
+        if(watchingRate){
+            watchingRate=false;
+            getSystemService(DisplayManager.class).unregisterDisplayListener(liveRateListener);
+        }
+    }
+    private void refreshLiveRate(){
+        if(liveRateText==null||page!=2)return;
+        Display d=getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
+        if(d==null){liveRateText.setText("Текущая частота: недоступна");return;}
+        liveRateText.setText(String.format(java.util.Locale.ROOT,"Сейчас: %.0f Гц • режим %.0f Гц",d.getRefreshRate(),d.getMode().getRefreshRate()));
+    }
     private void showRateDiagnostic(){
         SharedPreferences reports=getSharedPreferences("rate_compare",MODE_PRIVATE);
         String auto=reports.getString("auto",""),fixed=reports.getString("fixed","");
-        String summary="Сначала выключите действие плитки SCM (если оно активно). В системных настройках экрана выберите автоматическую частоту, вернитесь сюда и нажмите «Снимок авто». Затем вручную выберите 60 Гц и нажмите «Снимок 60 Гц». Отправьте оба снимка. SCM ничего не меняет при снятии диагностики.\n\nАвто: "+(auto.isEmpty()?"нет":"сохранён")+"\n60 Гц: "+(fixed.isEmpty()?"нет":"сохранён");
+        String current=reports.getString("current","");
+        String summary="Для проверки SCM оставьте действие плитки включённым, закройте шторку и выберите «Текущий режим». Снимки авто и 60 Гц нужны только для сравнения ручных системных настроек.";
         new AlertDialog.Builder(this).setTitle("Диагностика герцовки")
-            .setMessage(summary)
-            .setPositiveButton("Снимок авто",(d,w)->captureRate("auto"))
-            .setNegativeButton("Снимок 60 Гц",(d,w)->captureRate("fixed"))
-            .setNeutralButton("Копировать",(d,w)->{
-                String report="AUTO:\n"+auto+"\n\n60 HZ:\n"+fixed+"\n\nLAST SCM:\n"+RateController.lastDiagnostic(this);
-                android.content.ClipboardManager clipboard=getSystemService(android.content.ClipboardManager.class);
-                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("SCM refresh diagnostic",report));
-                toast("Диагностика скопирована");
-            }).show();
+            .setItems(new String[]{"Текущий режим","Снимок авто"+(auto.isEmpty()?"":" ✓"),"Снимок 60 Гц"+(fixed.isEmpty()?"":" ✓"),"Копировать диагностику"},(d,which)->{
+                if(which==0)captureRate("current");
+                else if(which==1)captureRate("auto");
+                else if(which==2)captureRate("fixed");
+                else{
+                    String report="CURRENT:\n"+current+"\n\nLAST SCM:\n"+RateController.lastDiagnostic(this)+"\n\nAUTO:\n"+auto+"\n\n60 HZ:\n"+fixed;
+                    getSystemService(android.content.ClipboardManager.class).setPrimaryClip(android.content.ClipData.newPlainText("SCM refresh diagnostic",report));
+                    toast("Диагностика скопирована");
+                }
+            }).setNegativeButton("Закрыть",null).setNeutralButton("Инструкция",(d,w)->new AlertDialog.Builder(this).setMessage(summary).setPositiveButton("OK",null).show()).show();
     }
     private void captureRate(String slot){
         if(!RateController.ready()){requestShizuku();return;}
         if(RateController.busy()){toast("Дождитесь завершения переключения");return;}
-        if(RateController.active(this)){toast("Сначала выключите действие плитки SCM");return;}
+        if(!"current".equals(slot)&&RateController.active(this)){toast("Сначала выключите действие плитки SCM");return;}
         toast("Считывание параметров дисплея");
         RateController.capture(this,result->{
             if(isDestroyed()||isFinishing())return;
             if(!result.startsWith("SCM ")){toast(result);return;}
             getSharedPreferences("rate_compare",MODE_PRIVATE).edit().putString(slot,result).apply();
+            refreshLiveRate();
             toast("Снимок сохранён");
+            if("current".equals(slot))new AlertDialog.Builder(this).setTitle("Текущий режим").setMessage(result).setPositiveButton("Копировать",(d,w)->{
+                String report="CURRENT:\n"+result+"\n\nLAST SCM:\n"+RateController.lastDiagnostic(this);
+                getSystemService(android.content.ClipboardManager.class).setPrimaryClip(android.content.ClipData.newPlainText("SCM refresh diagnostic",report));toast("Диагностика скопирована");
+            }).setNegativeButton("Закрыть",null).show();
         });
     }
     private void changeTheme(boolean value){

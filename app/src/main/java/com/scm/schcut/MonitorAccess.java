@@ -18,7 +18,7 @@ final class MonitorAccess {
         volatile IMonitorReader reader;
         Session(Context c){
             args=new Shizuku.UserServiceArgs(new ComponentName(c,MonitorReader.class))
-                .processNameSuffix("monitor").daemon(false).version(1);
+                .processNameSuffix("monitor").daemon(false).version(2);
         }
         @Override public void onServiceConnected(ComponentName n,IBinder b){reader=IMonitorReader.Stub.asInterface(b);latch.countDown();}
         @Override public void onServiceDisconnected(ComponentName n){reader=null;latch.countDown();}
@@ -60,11 +60,11 @@ final class MonitorAccess {
             String msg=result;MAIN.post(()->callback.done(msg));
         });
     }
-    static void sample(Context c,Callback cb){
+    static void sample(Context c,int mask,Callback cb){
         Context app=c.getApplicationContext();
         WORK.execute(()->{
-            String value="—|—";
-            try{if(keep)value=connect(app).sample();}catch(Exception e){close();}
+            String value="—|—|—";
+            try{if(keep)value=connect(app).sample(mask);}catch(Exception e){close();}
             finally{if(!keep)close();}
             String v=value;MAIN.post(()->cb.done(v));
         });

@@ -97,3 +97,5 @@ jobs:
 # Release: verified tile state and reversible HyperOS display mode fallback
 
 # Release: read-only on-device refresh-rate comparison diagnostics
+
+# Release: display available version in download capsule

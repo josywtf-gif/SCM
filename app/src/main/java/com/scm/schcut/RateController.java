@@ -84,6 +84,20 @@ final class RateController {
     static void toggle(Context context, Callback callback) { execute(context, 0, callback); }
     static void syncTile(Context context, Callback callback) { execute(context, 1, callback); }
     static void setTile(Context context, boolean enabled, Callback callback) { execute(context, enabled ? 2 : 3, callback); }
+    static void capture(Context context, Callback callback) { execute(context,4,callback); }
+    private static String snapshot(Context c,IRateService s,int user)throws Exception{
+        Display d=display(c);
+        StringBuilder out=new StringBuilder("SCM ").append(BuildConfig.VERSION_NAME).append(" • ")
+            .append(android.os.Build.MANUFACTURER).append(' ').append(android.os.Build.MODEL)
+            .append(" • SDK ").append(android.os.Build.VERSION.SDK_INT).append("\nBuild: ").append(android.os.Build.DISPLAY)
+            .append("\nShizuku UID: ").append(Shizuku.getUid()).append("\nSCM saved: ").append(active(c));
+        if(d!=null){
+            out.append("\nPhysical: ").append(d.getMode().getRefreshRate()).append(" Hz; logical: ").append(d.getRefreshRate()).append(" Hz\nModes:");
+            for(Display.Mode m:d.getSupportedModes())out.append(' ').append(m.getPhysicalWidth()).append('x').append(m.getPhysicalHeight()).append('@').append(m.getRefreshRate());
+        }
+        out.append('\n').append(s.rateSnapshot(user));
+        return out.toString();
+    }
     private static void execute(Context context, int operation, Callback callback) {
         Context c = context.getApplicationContext();
         if (!ready()) { callback.done("Подключите Shizuku в SCM"); return; }
@@ -93,7 +107,7 @@ final class RateController {
             AtomicReference<IRateService> service = new AtomicReference<>();
             CountDownLatch connected = new CountDownLatch(1);
             Shizuku.UserServiceArgs args = new Shizuku.UserServiceArgs(new ComponentName(c, RateService.class))
-                .processNameSuffix("rate").daemon(false).version(5);
+                .processNameSuffix("rate").daemon(false).version(6);
             ServiceConnection connection = new ServiceConnection() {
                 @Override public void onServiceConnected(ComponentName n, IBinder binder) {
                     service.set(IRateService.Stub.asInterface(binder)); connected.countDown();
@@ -106,7 +120,9 @@ final class RateController {
                 IRateService s = service.get();
                 int user = android.os.Process.myUserHandle().hashCode();
                 SharedPreferences p = prefs(c);
-                if (operation != 0) {
+                if (operation == 4) {
+                    message = snapshot(c,s,user);
+                } else if (operation != 0) {
                     boolean present = s.hasTile(user);
                     if (operation == 1) {
                         recordTile(c, present);

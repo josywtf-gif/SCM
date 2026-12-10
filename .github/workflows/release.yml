@@ -107,3 +107,5 @@ jobs:
 # Release: translucent title overlay without clipping scrolling cards
 
 # Release: guided 30-second display refresh-rate test
+
+# Release: remove temporary refresh-rate diagnostics after successful device test

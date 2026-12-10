@@ -327,8 +327,36 @@ public final class MainActivity extends Activity {
         String diagnostic=RateController.lastDiagnostic(this);
         if(!diagnostic.isEmpty()){gap(c,12);TextView info=text(diagnostic,12,muted(),false);info.setTextIsSelectable(true);c.addView(info);}
         addUpdateCapsule(c);
+        addButton(c,"Диагностика герцовки",false,this::showRateDiagnostic);
         addButton(c,"GitHub",false,()->startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/"+Updater.REPO))));
         addButton(c,"Назад",false,()->{page=1;render();});
+    }
+    private void showRateDiagnostic(){
+        SharedPreferences reports=getSharedPreferences("rate_compare",MODE_PRIVATE);
+        String auto=reports.getString("auto",""),fixed=reports.getString("fixed","");
+        String summary="Сначала выключите действие плитки SCM (если оно активно). В системных настройках экрана выберите автоматическую частоту, вернитесь сюда и нажмите «Снимок авто». Затем вручную выберите 60 Гц и нажмите «Снимок 60 Гц». Отправьте оба снимка. SCM ничего не меняет при снятии диагностики.\n\nАвто: "+(auto.isEmpty()?"нет":"сохранён")+"\n60 Гц: "+(fixed.isEmpty()?"нет":"сохранён");
+        new AlertDialog.Builder(this).setTitle("Диагностика герцовки")
+            .setMessage(summary)
+            .setPositiveButton("Снимок авто",(d,w)->captureRate("auto"))
+            .setNegativeButton("Снимок 60 Гц",(d,w)->captureRate("fixed"))
+            .setNeutralButton("Копировать",(d,w)->{
+                String report="AUTO:\n"+auto+"\n\n60 HZ:\n"+fixed+"\n\nLAST SCM:\n"+RateController.lastDiagnostic(this);
+                android.content.ClipboardManager clipboard=getSystemService(android.content.ClipboardManager.class);
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("SCM refresh diagnostic",report));
+                toast("Диагностика скопирована");
+            }).show();
+    }
+    private void captureRate(String slot){
+        if(!RateController.ready()){requestShizuku();return;}
+        if(RateController.busy()){toast("Дождитесь завершения переключения");return;}
+        if(RateController.active(this)){toast("Сначала выключите действие плитки SCM");return;}
+        toast("Считывание параметров дисплея");
+        RateController.capture(this,result->{
+            if(isDestroyed()||isFinishing())return;
+            if(!result.startsWith("SCM ")){toast(result);return;}
+            getSharedPreferences("rate_compare",MODE_PRIVATE).edit().putString(slot,result).apply();
+            toast("Снимок сохранён");
+        });
     }
     private void changeTheme(boolean value){
         if(updateBusy){toast("Сначала завершите загрузку");return;}

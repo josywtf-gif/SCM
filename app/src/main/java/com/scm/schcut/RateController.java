@@ -68,6 +68,15 @@ final class RateController {
     private static void restore(IRateService s, int user, SharedPreferences p) throws Exception {
         Exception failure = null;
         if(!p.edit().putBoolean("confirmed",false).commit()) throw new IllegalStateException("Не удалось сохранить состояние");
+        if(p.getBoolean("xiaomiThreeKeys",false)){
+            // Restore exactly the settings touched by the Xiaomi three-key profile.
+            try { write(s,user,1,p.getString("peak","null")); } catch(Exception e){failure=e;}
+            try { write(s,user,4,p.getString("secureUser","null")); } catch(Exception e){failure=e;}
+            try { write(s,user,3,p.getString("miui","null")); } catch(Exception e){failure=e;}
+            if(failure!=null)throw failure;
+            if(!p.edit().clear().commit())throw new IllegalStateException("Не удалось сохранить состояние");
+            return;
+        }
         if(p.contains("preferred")) { try { s.setPreferredMode(p.getString("preferred","null")); } catch(Exception e){failure=e;} }
         try { if(p.contains("peak")) write(s, user, 1, p.getString("peak", "null")); } catch (Exception e) { failure = e; }
         try { if(p.contains("min")) write(s, user, 0, p.getString("min", "null")); } catch (Exception e) { failure = e; }
@@ -151,13 +160,21 @@ final class RateController {
                     if (target==0) throw new IllegalStateException("Режим 60 Гц не обнаружен");
                     String targetValue=Float.toString(target);
                     String route="Android";
-                    String miui="null",secureUser="null",preferred="не запрошен";
+                    String miui="null",secureUser="null",peak="null",preferred="не запрошен";
                     float before=measured(c);
                     try {
                         if(isXiaomi()){
                             miui=s.readRate(user,3);
                             secureUser=s.readRate(user,4);
-                            // Known HyperOS variants expose a selector (0/1) or literal Hz.
+                            peak=s.readRate(user,1);
+                        }
+                        boolean threeKeys=isXiaomi()&&isNumericHz(c,peak)&&isNumericHz(c,secureUser)&&isNumericHz(c,miui);
+                        if(threeKeys){
+                            route="HyperOS: peak + secure.user + secure.miui";
+                            applyXiaomiThreeKeys(s,user,p,peak,secureUser,miui);
+                        }else{
+                        if(isXiaomi()){
+                            // Older HyperOS variants expose a selector (0/1) or literal Hz.
                             if(valid(miui)&&!"null".equals(miui)&&(Float.parseFloat(miui)==0||isNumericHz(c,miui))){
                                 route="HyperOS secure";
                                 if(!p.edit().putString("miui",miui).putBoolean("saved",true).putBoolean("confirmed",false).commit())
@@ -182,12 +199,15 @@ final class RateController {
                             if(!p.edit().putString("preferred",preferred).commit())throw new IllegalStateException("Не удалось сохранить исходный режим");
                             s.setPreferredMode(mode.getPhysicalWidth()+" "+mode.getPhysicalHeight()+" "+targetValue);
                         }
+                        }
                         if(!await60(c))throw new IllegalStateException("Прошивка не применила 60 Гц");
+                        if(threeKeys&&!threeKeysAt60(s,user))throw new IllegalStateException("HyperOS изменил записанные значения");
                         if(!p.edit().putBoolean("confirmed",true).commit())throw new IllegalStateException("Не удалось сохранить подтверждение");
                     } catch(Exception e) {
                         String detail="Диагностика 60 Гц: "+android.os.Build.MANUFACTURER+" "+android.os.Build.MODEL
                             +" • SDK "+android.os.Build.VERSION.SDK_INT+"\n"+route+"\n"
-                            +"miui_refresh_rate="+miui+"; secure.user_refresh_rate="+secureUser+"\n"
+                            +"До записи: peak="+peak+"; secure.user="+secureUser+"; secure.miui="+miui+"\n"
+                            +"После записи: "+readThreeKeys(s,user)+"\n"
                             +"Preferred: "+preferred+"\n"
                             +"До: "+before+" Гц; после: "+measured(c)+" Гц\n"
                             +e.getMessage();
@@ -197,7 +217,9 @@ final class RateController {
                         }
                         throw e;
                     }
-                    diagnostic(c,"");
+                    diagnostic(c,"Диагностика 60 Гц: "+android.os.Build.MANUFACTURER+" "+android.os.Build.MODEL
+                        +"\n"+route+"\nДо: "+before+" Гц; после: "+measured(c)+" Гц\n"
+                        +"После записи: "+readThreeKeys(s,user));
                     message = "Режим 60 Гц подтверждён";
                 }
             } catch (Exception e) { message = e.getMessage() == null ? "Ошибка переключения" : e.getMessage(); }
@@ -216,6 +238,27 @@ final class RateController {
         String m=android.os.Build.MANUFACTURER.toLowerCase(java.util.Locale.ROOT);
         String b=android.os.Build.BRAND.toLowerCase(java.util.Locale.ROOT);
         return m.equals("xiaomi")||b.equals("xiaomi")||b.equals("redmi")||b.equals("poco");
+    }
+    private static void applyXiaomiThreeKeys(IRateService s,int user,SharedPreferences p,String peak,String secureUser,String miui)throws Exception{
+        // All originals are read before any write, even if an observer updates another key.
+        if(!p.edit().putString("peak",peak).putString("secureUser",secureUser).putString("miui",miui)
+            .putBoolean("xiaomiThreeKeys",true).putBoolean("saved",true).putBoolean("confirmed",false).commit())
+            throw new IllegalStateException("Не удалось сохранить исходный режим");
+        // Apply the observed integer values without min_refresh_rate or preferred mode.
+        s.writeRate(user,1,"60");
+        s.writeRate(user,4,"60");
+        s.writeRate(user,3,"60");
+        if(!threeKeysAt60(s,user))throw new IllegalStateException("HyperOS отклонил параметры 60 Гц");
+    }
+    private static boolean threeKeysAt60(IRateService s,int user)throws Exception{
+        return numeric60(s.readRate(user,1))&&numeric60(s.readRate(user,4))&&numeric60(s.readRate(user,3));
+    }
+    private static boolean numeric60(String value){
+        return valid(value)&&!"null".equals(value)&&Float.parseFloat(value)==60f;
+    }
+    private static String readThreeKeys(IRateService s,int user){
+        try{return "peak="+s.readRate(user,1)+"; secure.user="+s.readRate(user,4)+"; secure.miui="+s.readRate(user,3);}
+        catch(Exception e){return "Не удалось прочитать: "+e.getMessage();}
     }
     private static void applyStandard(Context c,IRateService s,int user,SharedPreferences p,String target) throws Exception{
         String min=s.readRate(user,0),peak=s.readRate(user,1);

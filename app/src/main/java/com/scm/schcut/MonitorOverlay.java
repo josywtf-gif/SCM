@@ -60,7 +60,12 @@ public final class MonitorOverlay extends Service {
             if(Build.VERSION.SDK_INT>=34)startForeground(NOTICE,notification,ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
             else startForeground(NOTICE,notification);
             if(!Settings.canDrawOverlays(this)||!RateController.ready())throw new IllegalStateException("Нет разрешения на мониторинг");
-            windowContext=Build.VERSION.SDK_INT>=30?createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,null):this;
+            windowContext=this;
+            if(Build.VERSION.SDK_INT>=30){
+                Display display=getSystemService(android.hardware.display.DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
+                if(display==null)throw new IllegalStateException("Нет дисплея");
+                windowContext=createDisplayContext(display).createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,null);
+            }
             wm=windowContext.getSystemService(WindowManager.class);
             view=new TextView(windowContext);view.setTextColor(Color.WHITE);view.setTextSize(12);
             view.setTypeface(Typeface.MONOSPACE,Typeface.BOLD);view.setIncludeFontPadding(false);

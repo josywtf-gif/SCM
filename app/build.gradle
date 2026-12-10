@@ -1,0 +1,41 @@
+plugins { id 'com.android.application' }
+def code = (System.getenv('SCM_VERSION_CODE') ?: '1').toInteger()
+android {
+    namespace 'com.scm.schcut'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'com.scm.schcut'
+        minSdk 28
+        targetSdk 35
+        versionCode code
+        versionName '1.0.' + (code - 1)
+    }
+    buildFeatures { aidl true; buildConfig true }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    signingConfigs {
+        release {
+            if (System.getenv('SCM_KEYSTORE_PATH')) {
+                storeFile file(System.getenv('SCM_KEYSTORE_PATH'))
+                storeType 'PKCS12'
+                storePassword System.getenv('SCM_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('SCM_KEY_ALIAS')
+                keyPassword System.getenv('SCM_KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (System.getenv('SCM_KEYSTORE_PATH')) signingConfig signingConfigs.release
+        }
+    }
+}
+dependencies {
+    implementation 'dev.rikka.shizuku:api:13.1.5'
+    implementation 'dev.rikka.shizuku:provider:13.1.5'
+    implementation 'androidx.core:core:1.15.0'
+    testImplementation 'junit:junit:4.13.2'
+}

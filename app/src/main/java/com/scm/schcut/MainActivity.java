@@ -288,8 +288,8 @@ public final class MainActivity extends Activity {
         icon.setBackground(gradient(dark?"#C9C96C9D":"#E99F477F",dark?"#C99C77C9":"#E97750AF",19));pad(icon,12);
         row.addView(icon,new LinearLayout.LayoutParams(dp(54),dp(54)));
         LinearLayout labels=vertical();labels.setPadding(dp(13),0,dp(8),0);
-        labels.addView(text("Мониторинг",19,fg(),true));gap(labels,5);
-        labels.addView(text(monitorChanging?"Подождите…":present?"В шторке • CPU / АКБ":"CPU / АКБ / нагрузка",14,muted(),false));
+        labels.addView(text("Мониторинг  ›",19,fg(),true));gap(labels,5);
+        labels.addView(text(monitorChanging?"Подождите…":(present?"В шторке • ":"")+monitorCountLabel(Integer.bitCount(MonitorOptions.selected(this))),14,muted(),false));
         row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
         Switch sw=new Switch(this);sw.setChecked(present);sw.setEnabled(!monitorChanging);
         sw.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
@@ -302,6 +302,26 @@ public final class MainActivity extends Activity {
             changeMonitor(desired);
         });
         row.addView(sw);c.addView(row);
+        // Clicks on the switch are consumed by the switch; the rest opens options.
+        c.setFocusable(true);c.setClickable(true);c.setOnClickListener(v->showMonitorOptions());
+        c.setContentDescription("Настройки показателей мониторинга");
+    }
+    private String monitorCountLabel(int count){return count+" "+(count==1?"показатель":count<=4?"показателя":"показателей");}
+    private void showMonitorOptions(){
+        int mask=MonitorOptions.selected(this);
+        boolean[] checked=new boolean[MonitorOptions.LABELS.length];
+        for(int i=0;i<checked.length;i++)checked[i]=MonitorOptions.has(mask,1<<i);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Показатели мониторинга")
+            .setMultiChoiceItems(MonitorOptions.LABELS,checked,(d,which,on)->{
+                checked[which]=on;
+                boolean any=false;for(boolean value:checked)any|=value;
+                ((AlertDialog)d).getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(any);
+            })
+            .setPositiveButton("Применить",(d,w)->{
+                int selected=0;for(int i=0;i<checked.length;i++)if(checked[i])selected|=1<<i;
+                if(selected!=0){MonitorOptions.save(this,selected);render();}
+            }).setNegativeButton("Отмена",null).create();
+        dialog.show();
     }
     private void changeMonitor(boolean desired){
         if(monitorChanging)return;

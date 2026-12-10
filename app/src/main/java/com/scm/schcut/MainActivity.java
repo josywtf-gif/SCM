@@ -15,7 +15,10 @@ import android.os.Bundle;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
-import android.view.WindowInsets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.graphics.Insets;
 import android.widget.*;
 import androidx.core.content.FileProvider;
 import java.io.File;
@@ -32,7 +35,7 @@ public final class MainActivity extends Activity {
     private String updateStatus="Проверьте наличие новой версии";
     private Updater.Release release;
     private File downloaded;
-    private LinearLayout root, body;
+    private LinearLayout root, header, body;
     private WaveBackground waves;
     private TextView updateText, statusText;
     private ProgressBar progress;
@@ -61,6 +64,7 @@ public final class MainActivity extends Activity {
         dark=prefs.getBoolean("dark",false);
         if(dark) setTheme(R.style.AppThemeDark);
         super.onCreate(b);
+        WindowCompat.setDecorFitsSystemWindows(getWindow(),false);
         if(b!=null) page=b.getInt("page",0);
         render();
         Shizuku.addRequestPermissionResultListener(permissionListener);
@@ -139,7 +143,7 @@ public final class MainActivity extends Activity {
         gap(parent,12);parent.addView(button(title,primary,action),new LinearLayout.LayoutParams(-1,-2));
     }
     private void heading(LinearLayout parent,String title,String subtitle){
-        parent.addView(text(title,31,fg(),true));gap(parent,5);parent.addView(text(subtitle,15,muted(),false));gap(parent,22);
+        header.addView(text(title,31,fg(),true));gap(header,5);header.addView(text(subtitle,15,muted(),false));gap(header,22);
     }
     private void render(){
         if(isFinishing()||isDestroyed()) return;
@@ -148,19 +152,22 @@ public final class MainActivity extends Activity {
         root.setBackground(waves);waves.setRunning(resumed);
         getWindow().setStatusBarColor(Color.TRANSPARENT);getWindow().setNavigationBarColor(Color.TRANSPARENT);
         if(Build.VERSION.SDK_INT>=29){getWindow().setStatusBarContrastEnforced(false);getWindow().setNavigationBarContrastEnforced(false);}
-        getWindow().getDecorView().setSystemUiVisibility(dark?0:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
-        root.setOnApplyWindowInsetsListener((v,insets)->{
-            if(Build.VERSION.SDK_INT>=30){
-                android.graphics.Insets p=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
-                v.setPadding(p.left,p.top,p.right,p.bottom);
-            } else v.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());
+        WindowCompat.getInsetsController(getWindow(),root).setAppearanceLightStatusBars(!dark);
+        WindowCompat.getInsetsController(getWindow(),root).setAppearanceLightNavigationBars(!dark);
+        root.setClipToPadding(true);
+        root.setClipChildren(true);
+        ViewCompat.setOnApplyWindowInsetsListener(root,(v,insets)->{
+            Insets safe=insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.systemBars()|WindowInsetsCompat.Type.displayCutout());
+            v.setPadding(safe.left,safe.top,safe.right,safe.bottom);
             return insets;
         });
-        // Use an explicit inset-aware layout, including on Android 15+.
-        getWindow().getDecorView().setSystemUiVisibility((dark?0:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR)
-            |View.SYSTEM_UI_FLAG_LAYOUT_STABLE|View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
-        ScrollView scroll=new ElasticScrollView(this);scroll.setClipToPadding(false);
-        body=vertical();body.setPadding(dp(20),dp(23),dp(20),dp(20));scroll.addView(body);
+        // Keep the title outside elastic content and inside the system safe area.
+        header=vertical();
+        header.setPadding(dp(20),dp(23),dp(20),0);
+        root.addView(header,new LinearLayout.LayoutParams(-1,-2));
+        ScrollView scroll=new ElasticScrollView(this);
+        scroll.setClipToPadding(true);scroll.setClipChildren(true);
+        body=vertical();body.setPadding(dp(20),0,dp(20),dp(20));scroll.addView(body);
         root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         updateText=null;progress=null;statusText=null;
         if(page==0) home();else if(page==1) {settings(); settingsFooter();}else if(page==2) about();else updatesPage();
@@ -174,7 +181,10 @@ public final class MainActivity extends Activity {
             nav.addView(b,new LinearLayout.LayoutParams(0,-2,1));
         }
         LinearLayout.LayoutParams np=new LinearLayout.LayoutParams(-1,-2);np.setMargins(dp(20),0,dp(20),dp(12));root.addView(nav,np);
-        setContentView(root);root.requestApplyInsets();
+        setContentView(root);
+        WindowInsetsCompat initial=ViewCompat.getRootWindowInsets(root);
+        if(initial!=null){Insets safe=initial.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.systemBars()|WindowInsetsCompat.Type.displayCutout());root.setPadding(safe.left,safe.top,safe.right,safe.bottom);}
+        ViewCompat.requestApplyInsets(root);
     }
     private void home(){
         heading(body,"SCM","Быстрые ярлыки");

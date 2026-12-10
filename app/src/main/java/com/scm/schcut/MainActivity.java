@@ -17,10 +17,8 @@ import android.os.Bundle;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
-import androidx.core.view.ViewCompat;
-import androidx.core.view.WindowCompat;
-import androidx.core.view.WindowInsetsCompat;
-import androidx.core.graphics.Insets;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.widget.*;
 import androidx.core.content.FileProvider;
 import java.io.File;
@@ -68,7 +66,7 @@ public final class MainActivity extends Activity {
         dark=prefs.getBoolean("dark",false);
         if(dark) setTheme(R.style.AppThemeDark);
         super.onCreate(b);
-        WindowCompat.setDecorFitsSystemWindows(getWindow(),false);
+        configureWindow();
         if(b!=null) page=Math.min(2,b.getInt("page",0));
         render();
         Shizuku.addRequestPermissionResultListener(permissionListener);
@@ -149,6 +147,24 @@ public final class MainActivity extends Activity {
     private void heading(LinearLayout parent,String title,String subtitle){
         header.addView(text(title,31,fg(),true));gap(header,5);header.addView(text(subtitle,15,muted(),false));gap(header,22);
     }
+    private void configureWindow(){
+        if(Build.VERSION.SDK_INT>=30){
+            getWindow().setDecorFitsSystemWindows(false);
+        }else{
+            int flags=View.SYSTEM_UI_FLAG_LAYOUT_STABLE|View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+            if(!dark)flags|=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            getWindow().getDecorView().setSystemUiVisibility(flags);
+        }
+    }
+    private void applySafeInsets(View v,WindowInsets insets){
+        if(Build.VERSION.SDK_INT>=30){
+            android.graphics.Insets safe=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
+            v.setPadding(safe.left,safe.top,safe.right,safe.bottom);
+        }else{
+            v.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),
+                insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());
+        }
+    }
     private void render(){
         if(isFinishing()||isDestroyed()) return;
         if(root!=null) root.setBackground(null);
@@ -156,13 +172,11 @@ public final class MainActivity extends Activity {
         root.setBackground(waves);waves.setRunning(resumed);
         getWindow().setStatusBarColor(Color.TRANSPARENT);getWindow().setNavigationBarColor(Color.TRANSPARENT);
         if(Build.VERSION.SDK_INT>=29){getWindow().setStatusBarContrastEnforced(false);getWindow().setNavigationBarContrastEnforced(false);}
-        WindowCompat.getInsetsController(getWindow(),root).setAppearanceLightStatusBars(!dark);
-        WindowCompat.getInsetsController(getWindow(),root).setAppearanceLightNavigationBars(!dark);
+
         root.setClipToPadding(true);
         root.setClipChildren(true);
-        ViewCompat.setOnApplyWindowInsetsListener(root,(v,insets)->{
-            Insets safe=insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.systemBars()|WindowInsetsCompat.Type.displayCutout());
-            v.setPadding(safe.left,safe.top,safe.right,safe.bottom);
+        root.setOnApplyWindowInsetsListener((v,insets)->{
+            applySafeInsets(v,insets);
             return insets;
         });
         // Keep the title outside elastic content and inside the system safe area.
@@ -186,9 +200,20 @@ public final class MainActivity extends Activity {
         }
         LinearLayout.LayoutParams np=new LinearLayout.LayoutParams(-1,-2);np.setMargins(dp(20),0,dp(20),dp(12));root.addView(nav,np);
         setContentView(root);
-        WindowInsetsCompat initial=ViewCompat.getRootWindowInsets(root);
-        if(initial!=null){Insets safe=initial.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.systemBars()|WindowInsetsCompat.Type.displayCutout());root.setPadding(safe.left,safe.top,safe.right,safe.bottom);}
-        ViewCompat.requestApplyInsets(root);
+        final LinearLayout attachedRoot=root;
+        attachedRoot.post(()->{
+            if(isDestroyed()||isFinishing()||root!=attachedRoot||!attachedRoot.isAttachedToWindow())return;
+            WindowInsets initial=attachedRoot.getRootWindowInsets();
+            if(initial!=null)applySafeInsets(attachedRoot,initial);
+            if(Build.VERSION.SDK_INT>=30){
+                WindowInsetsController controller=attachedRoot.getWindowInsetsController();
+                if(controller!=null){
+                    int mask=WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                    controller.setSystemBarsAppearance(dark?0:mask,mask);
+                }
+            }
+            attachedRoot.requestApplyInsets();
+        });
     }
     private void home(){
         heading(body,"SCM","Быстрые ярлыки");

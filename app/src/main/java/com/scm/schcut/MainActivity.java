@@ -171,6 +171,20 @@ public final class MainActivity extends Activity {
         if(selected)return gradient(dark?"#A9C45A9B":"#D9E5A8D0",dark?"#A77B54C0":"#D9C2A9EB",radius);
         return gradient(dark?"#745E4C6B":"#A6FFFFFF",dark?"#55372E43":"#78E6DDF1",radius);
     }
+    // Keep the edge-to-edge content visible at the edges, but attenuate it behind text.
+    // The short fade avoids a hard rectangular toolbar boundary.
+    private GradientDrawable overlayShade(boolean top){
+        int rgb=bg()&0x00FFFFFF;
+        int[] alpha=top?new int[]{218,235,244,244,244,244,244,0}
+            :new int[]{0,207,230,230,218};
+        int[] colors=new int[alpha.length];
+        for(int i=0;i<alpha.length;i++)colors[i]=(alpha[i]<<24)|rgb;
+        return new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,colors);
+    }
+    private GradientDrawable controlGlass(boolean selected,int radius){
+        if(selected)return gradient(dark?"#E8AC548D":"#F1E5A8D0",dark?"#E86A49A6":"#F1C2A9EB",radius);
+        return gradient(dark?"#E33F3349":"#F3FFFFFF",dark?"#E32C2436":"#EDE6DDF1",radius);
+    }
     private LinearLayout vertical(){LinearLayout v=new LinearLayout(this);v.setOrientation(LinearLayout.VERTICAL);return v;}
     private LinearLayout horizontal(){LinearLayout v=new LinearLayout(this);v.setOrientation(LinearLayout.HORIZONTAL);v.setGravity(Gravity.CENTER_VERTICAL);return v;}
     private TextView text(String value,int sp,int c,boolean bold){
@@ -229,7 +243,7 @@ public final class MainActivity extends Activity {
         boolean inSettings=page==PAGE_SETTINGS;
         TextView shortcut=text(inSettings?"‹":"⚙",25,fg(),false);
         shortcut.setGravity(Gravity.CENTER);
-        shortcut.setBackground(glass(false,24));
+        shortcut.setBackground(controlGlass(false,24));
         shortcut.setContentDescription(inSettings?"Назад":"Настройки");
         shortcut.setFocusable(true);pressMotion(shortcut);
         shortcut.setOnClickListener(v->navigate(inSettings?settingsReturnPage:PAGE_SETTINGS));
@@ -238,7 +252,7 @@ public final class MainActivity extends Activity {
         row.addView(shortcut,sp);
         header.addView(row,new LinearLayout.LayoutParams(-1,-2));gap(header,5);
         if(!subtitle.isEmpty())header.addView(text(subtitle,15,muted(),false));
-        gap(header,22);
+        gap(header,page==PAGE_APPS?12:22);
     }
     private void configureWindow(){
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
@@ -274,7 +288,7 @@ public final class MainActivity extends Activity {
     }
     private void applyOverlayPadding(LinearLayout title,LinearLayout footer){
         title.setPadding(dp(20)+insetLeft,dp(23)+insetTop,dp(20)+insetRight,0);
-        footer.setPadding(dp(20)+insetLeft,0,dp(20)+insetRight,dp(12)+Math.max(insetBottom,keyboardBottom));
+        footer.setPadding(dp(20)+insetLeft,dp(14),dp(20)+insetRight,dp(12)+Math.max(insetBottom,keyboardBottom));
     }
     private void render(){
         if(isFinishing()||isDestroyed()) return;
@@ -293,11 +307,10 @@ public final class MainActivity extends Activity {
         root.setClipChildren(false);
         if(page==PAGE_APPS)root.setFocusableInTouchMode(true);
         header=vertical();
-        header.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            dark?new int[]{0x50181420,0x90181420,0x00181420}:new int[]{0x50FAF8FC,0xA0FAF8FC,0x00FAF8FC}));
+        header.setBackground(overlayShade(true));
         final LinearLayout overlayHeader=header;
         final LinearLayout overlayFooter=vertical();
-        overlayFooter.setBackground(null);
+        overlayFooter.setBackground(overlayShade(false));
         overlayFooter.setClipChildren(false);
         overlayFooter.setClipToPadding(false);
         applyOverlayPadding(overlayHeader,overlayFooter);
@@ -351,7 +364,7 @@ public final class MainActivity extends Activity {
             for(int i=0;i<pages.length;i++){
                 final int next=pages[i];boolean selected=page==next;
                 TextView b=text(names[i],14,selected?selectedText():muted(),true);b.setGravity(Gravity.CENTER);
-                b.setBackground(glass(selected,25));b.setSelected(selected);
+                b.setBackground(controlGlass(selected,25));b.setSelected(selected);
                 b.setMinHeight(dp(49));b.setFocusable(true);pressMotion(b);b.setOnClickListener(v->navigate(next));
                 if(i>0)nav.addView(new View(this),new LinearLayout.LayoutParams(dp(12),1));
                 nav.addView(b,new LinearLayout.LayoutParams(0,-2,1));
@@ -425,7 +438,7 @@ public final class MainActivity extends Activity {
     }
     private void addAppsSearch(){
         LinearLayout search=horizontal();
-        search.setBackground(glass(false,24));
+        search.setBackground(controlGlass(false,24));
         search.setPadding(dp(14),0,dp(5),0);
         TextView icon=text("⌕",24,muted(),false);
         icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -460,8 +473,8 @@ public final class MainActivity extends Activity {
             if(ime!=null)ime.hideSoftInputFromWindow(field.getWindowToken(),0);
             field.clearFocus();return true;
         });
-        // Use the existing header's bottom gap as space above the pinned search.
-        header.addView(search,new LinearLayout.LayoutParams(-1,-2));gap(header,12);
+        // Leave the bottom fade outside the search field so its text stays legible.
+        header.addView(search,new LinearLayout.LayoutParams(-1,-2));gap(header,22);
     }
     private void restoreAppsPosition(){
         if(appsList!=null)appsList.restorePosition();

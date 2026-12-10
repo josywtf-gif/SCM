@@ -129,3 +129,5 @@ jobs:
 # Release: full-window scrolling beneath transparent system bars and floating navigation
 
 # Release: stable application scroll position and live package search
+
+# Release: legible frosted edge-to-edge controls and smooth overlay fades

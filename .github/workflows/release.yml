@@ -93,3 +93,5 @@ jobs:
 # Release: inline update capsule with embedded download progress
 
 # Release: startup-safe native window insets and inline updater
+
+# Release: verified tile state and reversible HyperOS display mode fallback

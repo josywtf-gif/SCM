@@ -73,3 +73,5 @@ jobs:
 # Release: reversible HyperOS secure refresh-rate route
 
 # Release: system bar safe area and HyperOS compilation fix
+
+# Release: inline update capsule with embedded download progress

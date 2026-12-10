@@ -31,6 +31,7 @@ public final class MainActivity extends Activity {
     private static final String APP_PREFS="scm";
     private SharedPreferences prefs;
     private boolean dark, updateBusy, promptInFlight, shizukuAsked, installAsked, permissionDialog, externalPermission, resumed, tileChanging;
+    private boolean monitorChanging, monitorSyncing, monitorPermissionPending, monitorPermissionOnly;
     private int page, percent=-1;
     private enum UpdatePhase { IDLE, CHECKING, AVAILABLE, DOWNLOADING, READY }
     private UpdatePhase updatePhase=UpdatePhase.IDLE;
@@ -48,14 +49,14 @@ public final class MainActivity extends Activity {
         if(!isFinishing() && !isDestroyed()) {
             render();
             if(result!=PackageManager.PERMISSION_GRANTED) toast("Доступ Shizuku не предоставлен");
-            if(RateController.ready()) syncTile();
+            if(RateController.ready()){syncTile();syncMonitor();}
             maybePromptPermissions();
         }
     };
     private final Shizuku.OnBinderReceivedListener binderReceived=()->{
         if(isFinishing()||isDestroyed()) return;
         render();
-        if(resumed) { if(!RateController.ready()) shizukuAsked=false; maybePromptPermissions(); syncTile(); }
+        if(resumed) { if(!RateController.ready()) shizukuAsked=false; maybePromptPermissions(); syncTile(); syncMonitor(); }
     };
     private final Shizuku.OnBinderDeadListener binderDead=()->{
         promptInFlight=false;
@@ -72,7 +73,8 @@ public final class MainActivity extends Activity {
         if(dark) setTheme(R.style.AppThemeDark);
         super.onCreate(b);
         configureWindow();
-        if(b!=null) page=Math.min(2,b.getInt("page",0));
+        if(b!=null){page=Math.min(2,b.getInt("page",0));monitorPermissionPending=b.getBoolean("monitorPending",false);monitorPermissionOnly=b.getBoolean("monitorPermissionOnly",false);}
+        if(getIntent().getBooleanExtra("monitor_permission",false)){monitorPermissionOnly=true;getIntent().removeExtra("monitor_permission");}
         render();
         Shizuku.addRequestPermissionResultListener(permissionListener);
         Shizuku.addBinderDeadListener(binderDead);
@@ -84,7 +86,12 @@ public final class MainActivity extends Activity {
         if(waves!=null) waves.setRunning(true);
         externalPermission=false;
         if(root!=null) render();
-        root.post(()->{ if(resumed) { maybePromptPermissions(); syncTile(); } });
+        root.post(()->{if(resumed){
+            maybePromptPermissions();syncTile();syncMonitor();
+            if(monitorPermissionPending&&Settings.canDrawOverlays(this)&&RateController.ready()){
+                monitorPermissionPending=false;changeMonitor(true);
+            }
+        }});
     }
     @Override protected void onPause() { resumed=false; if(waves!=null) waves.setRunning(false); super.onPause(); }
     @Override protected void onStop() {
@@ -96,7 +103,14 @@ public final class MainActivity extends Activity {
     @Override public void onBackPressed() {
         if(page==2){page=1;render();}else super.onBackPressed();
     }
-    @Override protected void onSaveInstanceState(Bundle out) { out.putInt("page",page); super.onSaveInstanceState(out); }
+    @Override protected void onSaveInstanceState(Bundle out) { out.putInt("page",page);out.putBoolean("monitorPending",monitorPermissionPending);out.putBoolean("monitorPermissionOnly",monitorPermissionOnly);super.onSaveInstanceState(out); }
+    @Override protected void onNewIntent(Intent intent){
+        super.onNewIntent(intent);setIntent(intent);
+        if(intent.getBooleanExtra("monitor_permission",false)){
+            intent.removeExtra("monitor_permission");monitorPermissionOnly=true;
+            if(resumed)root.post(this::maybePromptPermissions);
+        }
+    }
     @Override protected void onDestroy() {
         Shizuku.removeRequestPermissionResultListener(permissionListener);
         Shizuku.removeBinderReceivedListener(binderReceived);
@@ -263,6 +277,61 @@ public final class MainActivity extends Activity {
             RateController.setTile(this,desired,msg->{tileChanging=false;if(!isDestroyed()){toast(msg);render();}});
         });
         row.addView(sw);c.addView(row);
+        monitorCard();
+    }
+    private void monitorCard(){
+        boolean present=MonitorAccess.present(this);
+        LinearLayout c=card(body);
+        c.setBackground(gradient(dark?"#8D62405B":"#B6FCE2ED",dark?"#77503F70":"#A6ECE4FF",27));
+        LinearLayout row=horizontal();
+        ImageView icon=new ImageView(this);icon.setImageResource(R.drawable.ic_monitor);
+        icon.setBackground(gradient(dark?"#C9C96C9D":"#E99F477F",dark?"#C99C77C9":"#E97750AF",19));pad(icon,12);
+        row.addView(icon,new LinearLayout.LayoutParams(dp(54),dp(54)));
+        LinearLayout labels=vertical();labels.setPadding(dp(13),0,dp(8),0);
+        labels.addView(text("Мониторинг",19,fg(),true));gap(labels,5);
+        labels.addView(text(monitorChanging?"Подождите…":present?"В шторке • CPU / АКБ":"CPU / АКБ / нагрузка",14,muted(),false));
+        row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+        Switch sw=new Switch(this);sw.setChecked(present);sw.setEnabled(!monitorChanging);
+        sw.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
+        sw.setTrackTintList(ColorStateList.valueOf(present?color(dark?"#B45B95":"#874077"):color(dark?"#A49AAA":"#746B80")));
+        sw.setContentDescription("Ярлык мониторинга в шторке");
+        sw.setOnClickListener(v->{
+            boolean desired=sw.isChecked();sw.setChecked(MonitorAccess.present(this));
+            if(!RateController.ready()){requestShizuku();return;}
+            if(desired&&!Settings.canDrawOverlays(this)){requestMonitorPermission(true);return;}
+            changeMonitor(desired);
+        });
+        row.addView(sw);c.addView(row);
+    }
+    private void changeMonitor(boolean desired){
+        if(monitorChanging)return;
+        if(!desired)MonitorOverlay.stop(this);
+        monitorChanging=true;render();
+        MonitorAccess.placement(this,desired,msg->{
+            monitorChanging=false;
+            if(!isDestroyed()){if(!msg.isEmpty())toast(msg);render();}
+        });
+    }
+    private void syncMonitor(){
+        if(!RateController.ready()||monitorChanging||monitorSyncing||isDestroyed())return;
+        monitorSyncing=true;
+        boolean before=MonitorAccess.present(this);
+        MonitorAccess.placement(this,null,msg->{
+            monitorSyncing=false;
+            if(!isDestroyed()&&page==0&&before!=MonitorAccess.present(this))render();
+        });
+    }
+    private void requestMonitorPermission(boolean addTile){
+        if(permissionDialog)return;
+        permissionDialog=true;
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Плавающее окно")
+            .setMessage("Разрешите SCM отображать показатели поверх других приложений. Окно не перехватывает нажатия.")
+            .setPositiveButton("Разрешить",(d,w)->{
+                monitorPermissionPending=addTile;
+                try{externalPermission=true;startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName())));}
+                catch(Exception e){externalPermission=false;monitorPermissionPending=false;toast("Откройте разрешение поверх других приложений в настройках Android");}
+            }).setNegativeButton("Позже",(d,w)->{monitorPermissionPending=false;}).create();
+        dialog.setOnDismissListener(d->permissionDialog=false);dialog.show();
     }
     private void syncTile(){
         if(!RateController.ready()||RateController.busy()||isDestroyed())return;
@@ -359,13 +428,17 @@ public final class MainActivity extends Activity {
     private void maybePromptPermissions(){
         if(!resumed||isFinishing()||isDestroyed()||permissionDialog||promptInFlight)return;
         if(!RateController.ready()&&!shizukuAsked){requestShizuku();return;}
+        if(monitorPermissionOnly&&RateController.ready()){
+            monitorPermissionOnly=false;
+            if(!Settings.canDrawOverlays(this)){requestMonitorPermission(false);return;}
+        }
         offerInstallPermission();
     }
     private void requestShizuku(){
         if(permissionDialog||promptInFlight)return;
         shizukuAsked=true;
         try{
-            if(RateController.ready()){syncTile();offerInstallPermission();return;}
+            if(RateController.ready()){syncTile();syncMonitor();maybePromptPermissions();return;}
             if(Shizuku.pingBinder()&&!Shizuku.shouldShowRequestPermissionRationale()){
                 promptInFlight=true;Shizuku.requestPermission(SHIZUKU_REQUEST);return;
             }

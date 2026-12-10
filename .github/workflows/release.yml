@@ -109,3 +109,5 @@ jobs:
 # Release: guided 30-second display refresh-rate test
 
 # Release: remove temporary refresh-rate diagnostics after successful device test
+
+# Release: independent touch-through CPU and battery monitoring tile

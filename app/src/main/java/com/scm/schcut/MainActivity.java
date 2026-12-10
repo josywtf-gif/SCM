@@ -115,8 +115,9 @@ public final class MainActivity extends Activity {
         resumed=true;
         if(waves!=null) waves.setRunning(true);
         externalPermission=false;
-        if(root!=null&&page!=PAGE_APPS) render();
+        if(root!=null&&page!=PAGE_APPS&&page!=PAGE_SYSTEM) render();
         if(page==PAGE_APPS&&!appsLoading)refreshApps();
+        if(page==PAGE_SYSTEM)systemPanel.refreshOnResume();
         root.post(()->{if(resumed){
             maybePromptPermissions();syncTile();syncMonitor();
             if(monitorPermissionPending&&Settings.canDrawOverlays(this)&&RateController.ready()){

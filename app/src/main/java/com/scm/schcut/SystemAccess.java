@@ -16,6 +16,8 @@ final class SystemAccess {
         String title(){return spec()==null?key:spec().title;}
         String description(){return spec()==null?"":spec().description;}
         boolean editable(){return SystemCatalog.editable(table,key,value);}
+        boolean toggle(){return SystemCatalog.toggle(table,key,value);}
+        boolean checked(){return SystemCatalog.checked(table,key,value);}
         int category(){return SystemCatalog.category(table,key);}
     }
     interface Loaded{void done(List<Entry> entries,String error);}
@@ -23,7 +25,7 @@ final class SystemAccess {
     private interface Job<T>{T run(ISystemService service,int user)throws Exception;}
     private static <T>T withService(Context c,Job<T> job)throws Exception{
         if(!RateController.ready())throw new IllegalStateException("Подключите Shizuku");
-        Shizuku.UserServiceArgs args=new Shizuku.UserServiceArgs(new ComponentName(c,SystemService.class)).processNameSuffix("systemsettings").daemon(false).version(1);
+        Shizuku.UserServiceArgs args=new Shizuku.UserServiceArgs(new ComponentName(c,SystemService.class)).processNameSuffix("systemsettings").daemon(false).version(2);
         AtomicReference<ISystemService> service=new AtomicReference<>();CountDownLatch connected=new CountDownLatch(1);
         ServiceConnection connection=new ServiceConnection(){
             @Override public void onServiceConnected(ComponentName n,IBinder b){service.set(ISystemService.Stub.asInterface(b));connected.countDown();}
@@ -45,10 +47,10 @@ final class SystemAccess {
                         int at=line.indexOf('=');if(at<=0)continue;String key=line.substring(0,at);
                         if(!key.matches("[A-Za-z0-9_.:-]+"))continue;
                         if(key.toLowerCase(Locale.ROOT).matches(".*(password|passwd|secret|token|credential|android_id|account|auth_key|private_key|serial_number).*"))continue;
-                        result.add(new Entry(table,key,line.substring(at+1)));
+                        Entry entry=new Entry(table,key,line.substring(at+1));
+                        if(entry.toggle()||entry.editable()&&original(c,entry)!=null)result.add(entry);
                     }
                 }catch(Exception e){errors.append(table).append(" — недоступно. ");}
-                for(String key:new String[]{"size","density"})try{result.add(new Entry("device",key,service.displayInfo(key)));}catch(Exception ignored){}
                 return errors.length()==0?null:errors.toString();
             });}catch(Exception e){failure=e.getMessage()==null?"Не удалось прочитать настройки":e.getMessage();}
             result.sort((a,b)->{int order=Boolean.compare(b.spec()!=null,a.spec()!=null);return order!=0?order:a.id().compareToIgnoreCase(b.id());});

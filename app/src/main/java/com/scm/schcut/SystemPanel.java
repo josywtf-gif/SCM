@@ -41,9 +41,20 @@ final class SystemPanel {
         list.setOnItemClickListener((parent,view,position,id)->{
             if(position<0||position>=rows.size()||busy)return;Object item=rows.get(position);
             if(item instanceof Integer){category=(Integer)item;setQuery("");}
-            else if(item instanceof SystemAccess.Entry)showEntry((SystemAccess.Entry)item);
+            else if(item instanceof SystemAccess.Entry){
+                SystemAccess.Entry e=(SystemAccess.Entry)item;
+                if(e.toggle())changeToggle(e,!e.checked());else restoreOriginal(e);
+            }
             else if(item instanceof Menu)openMenu(((Menu)item).index);
             else if("refresh".equals(item))refresh();
+        });
+        list.setOnItemLongClickListener((parent,view,position,id)->{
+            if(position<0||position>=rows.size()||busy||loading)return false;
+            Object item=rows.get(position);
+            if(item instanceof SystemAccess.Entry&&SystemAccess.original(a,(SystemAccess.Entry)item)!=null){
+                restoreOriginal((SystemAccess.Entry)item);return true;
+            }
+            return false;
         });
         search.addTextChangedListener(new android.text.TextWatcher(){
             @Override public void beforeTextChanged(CharSequence v,int start,int count,int after){}
@@ -61,6 +72,7 @@ final class SystemPanel {
         if(!query.isEmpty()){setQuery("");return true;}
         if(category!=SystemCatalog.HOME){category=SystemCatalog.HOME;rebuild(true);return true;}return false;
     }
+    void refreshOnResume(){if(!loading&&!busy&&RateController.ready())refresh();}
     void refreshIfNeeded(){if(!loading&&!busy&&(!loaded||error!=null)&&RateController.ready())refresh();}
     private void refresh(){
         if(loading||busy)return;if(!RateController.ready()){a.requestShizuku();return;}
@@ -72,7 +84,7 @@ final class SystemPanel {
         if(list==null)return;rows.clear();String q=query.trim().toLowerCase(Locale.ROOT);
         boolean home=category==SystemCatalog.HOME&&q.isEmpty();
         section.setText(category==SystemCatalog.HOME?
-            (loading?"Чтение параметров…":!RateController.ready()?"Shizuku не подключён":loaded?entries.size()+" параметров • Обновить список":"Обновить список"):
+            (loading?"Чтение параметров…":!RateController.ready()?"Shizuku не подключён":loaded?"Обновить список":"Обновить список"):
             "‹  "+SystemCatalog.TITLES[category]);
         section.setOnClickListener(v->{if(category!=SystemCatalog.HOME)back();else refresh();});
         if(home){for(int i=1;i<=SystemCatalog.MENUS;i++)rows.add(i);}
@@ -80,8 +92,7 @@ final class SystemPanel {
         else{
             for(SystemAccess.Entry e:entries){
                 if(category!=SystemCatalog.HOME&&category!=SystemCatalog.RAW&&e.category()!=category)continue;
-                if(category==SystemCatalog.RAW&&"device".equals(e.table))continue;
-                if(!q.isEmpty()&&!(e.id()+" "+e.title()+" "+e.description()).toLowerCase(Locale.ROOT).contains(q))continue;rows.add(e);
+                if(!q.isEmpty()&&!(e.title()+" "+e.description()).toLowerCase(Locale.ROOT).contains(q))continue;rows.add(e);
             }
             if(category==SystemCatalog.HOME&&!q.isEmpty())for(int i=0;i<menuTitles.length;i++)if(menuTitles[i].toLowerCase(Locale.ROOT).contains(q))rows.add(new Menu(i));
         }
@@ -97,7 +108,7 @@ final class SystemPanel {
             LinearLayout row=a.horizontal();row.setBackground(a.glass(false,23));a.pad(row,14);outer.addView(row,new LinearLayout.LayoutParams(-1,-2));
             LinearLayout labels=a.vertical();String title,desc,icon;
             if(item instanceof Integer){int c=(Integer)item;title=SystemCatalog.TITLES[c];desc=SystemCatalog.DESCRIPTIONS[c];icon=SystemCatalog.ICONS[c];}
-            else if(item instanceof SystemAccess.Entry){SystemAccess.Entry e=(SystemAccess.Entry)item;title=e.title();desc=e.id()+"\n"+e.value+(e.editable()?"  •  Изменить":"  •  Просмотр");icon="≡";}
+            else if(item instanceof SystemAccess.Entry){SystemAccess.Entry e=(SystemAccess.Entry)item;title=e.title();desc=e.toggle()?e.description():"Восстановить прежнюю настройку";icon="";}
             else if(item instanceof Menu){title=menuTitles[((Menu)item).index];desc="Открыть настройки Android";icon="↗";}
             else{title="refresh".equals(item)?(!RateController.ready()?"Подключить Shizuku":"Обновить список"):loading?"Загрузка…":"Ничего не найдено";desc=error==null?"":error;icon="";}
             if(!icon.isEmpty()){
@@ -106,35 +117,44 @@ final class SystemPanel {
             }
             TextView label=a.text(title,17,a.fg(),true);label.setMaxLines(2);labels.addView(label);a.gap(labels,4);
             TextView detail=a.text(desc,13,a.muted(),false);detail.setMaxLines(3);detail.setEllipsize(android.text.TextUtils.TruncateAt.END);labels.addView(detail);
-            row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));if(!(item instanceof String))row.addView(a.text("›",24,a.muted(),false));return outer;
+            row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+            if(item instanceof SystemAccess.Entry&&((SystemAccess.Entry)item).toggle()){
+                SystemAccess.Entry e=(SystemAccess.Entry)item;
+                Switch sw=new Switch(a);sw.setChecked(e.checked());sw.setEnabled(!busy&&!loading&&RateController.ready());
+                sw.setThumbTintList(android.content.res.ColorStateList.valueOf(android.graphics.Color.WHITE));
+                sw.setTrackTintList(android.content.res.ColorStateList.valueOf(e.checked()?a.accent():a.muted()));
+                sw.setContentDescription(e.title());sw.setFocusable(false);
+                sw.setOnClickListener(v->{boolean desired=sw.isChecked();sw.setChecked(e.checked());changeToggle(e,desired);});
+                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,-2);lp.setMargins(a.dp(10),0,0,0);row.addView(sw,lp);
+            }else if(!(item instanceof String))row.addView(a.text("›",24,a.muted(),false));
+            return outer;
         }
     }
     private void openMenu(int i){try{a.startActivity(new Intent(menuActions[i]));}catch(Exception e){a.toast("Этот экран недоступен на вашей прошивке");}}
-    private void showEntry(SystemAccess.Entry e){
-        android.app.Dialog dialog=new android.app.Dialog(a);dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        LinearLayout panel=a.glassDialogPanel();panel.addView(a.text(e.title(),21,a.fg(),true));a.gap(panel,6);panel.addView(a.text(e.id(),13,a.muted(),false));
-        if(!e.description().isEmpty()){a.gap(panel,6);panel.addView(a.text(e.description(),14,a.muted(),false));}
+    private void changeToggle(SystemAccess.Entry e,boolean desired){
+        if(busy||loading||!e.toggle()||desired==e.checked())return;
+        if(!RateController.ready()){a.requestShizuku();return;}
         String original=SystemAccess.original(a,e);
-        ScrollView scroll=new ScrollView(a);LinearLayout content=a.vertical();scroll.addView(content);panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));a.gap(content,12);
-        TextView value=a.text("Текущее значение: "+e.value,15,a.fg(),false);value.setTextIsSelectable(true);content.addView(value);
-        if(e.editable()){
-            SystemCatalog.Spec spec=e.spec();a.gap(content,8);content.addView(a.text("Допустимый диапазон: "+spec.min+" – "+spec.max,13,a.muted(),false));
-            if(original!=null)content.addView(a.text("Исходное: "+original,14,a.accent(),false));
-            EditText input=new EditText(a);input.setSingleLine(true);input.setTextColor(a.fg());input.setText(e.value);
-            input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_SIGNED|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
-            content.addView(input,new LinearLayout.LayoutParams(-1,-2));
-            a.addButton(content,"Применить",true,()->{String next=input.getText().toString().trim();if(!SystemCatalog.valid(e.table,e.key,next,false)){a.toast("Значение вне допустимого диапазона");return;}dialog.dismiss();confirm(e,next,false);});
-            if(original!=null)a.addButton(content,"Восстановить исходное",false,()->{dialog.dismiss();confirm(e,original,true);});
-        }else{a.gap(content,8);content.addView(a.text("Только просмотр: изменение не проверено или параметром управляет Android.",14,a.muted(),false));}
-        a.addButton(panel,"Закрыть",false,dialog::dismiss);a.showGlassDialog(dialog,panel);
+        String target=SystemCatalog.target(e.table,e.key,desired,original);
+        // Returning a binary switch to its original state also clears its saved backup.
+        boolean restore=original!=null&&SystemCatalog.toggle(e.table,e.key,original)&&SystemCatalog.checked(e.table,e.key,original)==desired;
+        apply(e,target,restore);
     }
-    private void confirm(SystemAccess.Entry e,String target,boolean restore){
-        if(busy)return;
-        new AlertDialog.Builder(a).setTitle(restore?"Восстановить значение?":"Изменить системный параметр?")
-            .setMessage(e.title()+"\n"+e.value+" → "+target+"\nИсходное значение сохраняется в SCM. Прошивка может отклонить изменение.")
-            .setNegativeButton("Отмена",null).setPositiveButton("Подтвердить",(d,w)->{
-                if(!RateController.ready()){a.requestShizuku();return;}busy=true;
-                SystemAccess.change(a,e,target,restore,error->{if(a.isFinishing()||a.isDestroyed())return;busy=false;a.toast(error==null?"Значение подтверждено":error);refresh();});
-            }).show();
+    private void restoreOriginal(SystemAccess.Entry e){
+        if(busy||loading)return;
+        String original=SystemAccess.original(a,e);if(original==null)return;
+        new AlertDialog.Builder(a).setTitle("Восстановить исходную настройку?")
+            .setMessage(e.title()).setNegativeButton("Отмена",null)
+            .setPositiveButton("Восстановить",(d,w)->apply(e,original,true)).show();
+    }
+    private void apply(SystemAccess.Entry e,String target,boolean restore){
+        if(busy||loading)return;
+        if(!RateController.ready()){a.requestShizuku();return;}
+        busy=true;rebuild(false);
+        SystemAccess.change(a,e,target,restore,error->{
+            if(a.isFinishing()||a.isDestroyed())return;
+            busy=false;a.toast(error==null?"Настройка применена":"Не удалось применить настройку");
+            refresh();
+        });
     }
 }

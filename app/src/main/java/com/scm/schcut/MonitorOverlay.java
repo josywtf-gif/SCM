@@ -17,6 +17,11 @@ import android.widget.Toast;
 
 public final class MonitorOverlay extends Service {
     private static volatile boolean active,starting;
+    private static final Handler CONTROL=new Handler(Looper.getMainLooper());
+    private static MonitorOverlay instance;
+    private static int requestToken;
+    private static Runnable watchdog;
+    private int serviceToken;
     private static final int NOTICE=810;
     private static final String STOP="com.scm.schcut.MONITOR_STOP",CHANNEL="scm_monitor";
     private final Handler main=new Handler(Looper.getMainLooper());
@@ -31,25 +36,51 @@ public final class MonitorOverlay extends Service {
     static void start(Context c){
         if(active||starting)return;
         starting=true;
-        try{c.startForegroundService(new Intent(c,MonitorOverlay.class));}
-        catch(RuntimeException e){starting=false;throw e;}
+        final Context app=c.getApplicationContext();
+        final int token=++requestToken;
+        clearWatchdog();
+        try{
+            app.startForegroundService(new Intent(app,MonitorOverlay.class).putExtra("request_token",token));
+            watchdog=()->{
+                if(starting&&requestToken==token){
+                    stop(app);
+                    Toast.makeText(app,"Не удалось запустить мониторинг",Toast.LENGTH_SHORT).show();
+                }
+            };
+            CONTROL.postDelayed(watchdog,8000);
+            notifyTile(app);
+        }catch(RuntimeException e){starting=false;clearWatchdog();notifyTile(app);throw e;}
+    }
+    private static void clearWatchdog(){
+        if(watchdog!=null){CONTROL.removeCallbacks(watchdog);watchdog=null;}
     }
     static void stop(Context c){
-        starting=false;
-        c.stopService(new Intent(c,MonitorOverlay.class));
-        notifyTile(c);
+        ++requestToken;
+        clearWatchdog();
+        starting=false;active=false;
+        // Remove the window and invalidate pending samples synchronously on the main thread.
+        if(instance!=null)instance.releaseWindow();
+        try{c.stopService(new Intent(c,MonitorOverlay.class));}
+        finally{notifyTile(c);}
     }
-    private static void notifyTile(Context c){TileService.requestListeningState(c,new ComponentName(c,MonitorTile.class));}
+    private static void notifyTile(Context c){
+        MonitorTile.refreshBound();
+        try{TileService.requestListeningState(c,new ComponentName(c,MonitorTile.class));}catch(RuntimeException ignored){}
+    }
     private final BroadcastReceiver screen=new BroadcastReceiver(){
         @Override public void onReceive(Context c,Intent i){
             if(Intent.ACTION_SCREEN_OFF.equals(i.getAction()))pauseSampling();
             else if(Intent.ACTION_SCREEN_ON.equals(i.getAction())&&running)resumeSampling();
         }
     };
+    @Override public void onCreate(){super.onCreate();instance=this;}
     @Override public IBinder onBind(Intent i){return null;}
     @Override public int onStartCommand(Intent i,int flags,int id){
-        if(i!=null&&STOP.equals(i.getAction())){stopSelf();return START_NOT_STICKY;}
-        if(running)return START_NOT_STICKY;
+        if(i!=null&&STOP.equals(i.getAction())){stop(this);return START_NOT_STICKY;}
+        int token=i==null?-1:i.getIntExtra("request_token",-1);
+        if(running&&serviceToken==token)return START_NOT_STICKY;
+        if(running)releaseWindow();
+        serviceToken=token;
         try{
             NotificationManager nm=getSystemService(NotificationManager.class);
             nm.createNotificationChannel(new NotificationChannel(CHANNEL,"Мониторинг SCM",NotificationManager.IMPORTANCE_LOW));
@@ -59,6 +90,7 @@ public final class MonitorOverlay extends Service {
                 .setOngoing(true).addAction(new Notification.Action.Builder(R.drawable.ic_monitor,"Выключить",stop).build()).build();
             if(Build.VERSION.SDK_INT>=34)startForeground(NOTICE,notification,ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
             else startForeground(NOTICE,notification);
+            if(token!=requestToken||!starting){stopSelf(id);return START_NOT_STICKY;}
             if(!Settings.canDrawOverlays(this)||!RateController.ready())throw new IllegalStateException("Нет разрешения на мониторинг");
             windowContext=this;
             if(Build.VERSION.SDK_INT>=30){
@@ -82,13 +114,15 @@ public final class MonitorOverlay extends Service {
             params.layoutInDisplayCutoutMode=WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER;
             if(Build.VERSION.SDK_INT>=30){params.setFitInsetsTypes(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());params.setFitInsetsIgnoringVisibility(true);}
             wm.addView(view,params);
-            running=true;active=true;starting=false;notifyTile(this);
+            running=true;active=true;starting=false;clearWatchdog();notifyTile(this);
             IntentFilter filter=new IntentFilter();filter.addAction(Intent.ACTION_SCREEN_OFF);filter.addAction(Intent.ACTION_SCREEN_ON);
             if(Build.VERSION.SDK_INT>=33)registerReceiver(screen,filter,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(screen,filter);
             registered=true;
             if(getSystemService(PowerManager.class).isInteractive())resumeSampling();else pauseSampling();
         }catch(Exception e){
-            starting=false;Toast.makeText(this,"Мониторинг: "+e.getMessage(),Toast.LENGTH_LONG).show();stopSelf();
+            if(serviceToken==requestToken){starting=false;active=false;clearWatchdog();}
+            releaseWindow();notifyTile(this);
+            Toast.makeText(this,"Мониторинг: "+e.getMessage(),Toast.LENGTH_LONG).show();stopSelf();
         }
         return START_NOT_STICKY;
     }
@@ -124,10 +158,15 @@ public final class MonitorOverlay extends Service {
             try{wm.updateViewLayout(view,params);}catch(RuntimeException ignored){}
         }
     }
-    @Override public void onDestroy(){
+    private void releaseWindow(){
         running=false;pauseSampling();
         if(registered){unregisterReceiver(screen);registered=false;}
         if(view!=null&&wm!=null){try{wm.removeViewImmediate(view);}catch(RuntimeException ignored){}view=null;}
-        active=false;starting=false;stopForeground(STOP_FOREGROUND_REMOVE);notifyTile(this);super.onDestroy();
+    }
+    @Override public void onDestroy(){
+        releaseWindow();
+        if(instance==this)instance=null;
+        if(serviceToken==requestToken){active=false;starting=false;clearWatchdog();}
+        stopForeground(STOP_FOREGROUND_REMOVE);notifyTile(this);super.onDestroy();
     }
 }

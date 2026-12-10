@@ -115,3 +115,5 @@ jobs:
 # Release: reliable monitor tile toggle and immediate overlay teardown
 
 # Release: selectable hardware overlay metrics and independent card click
+
+# Release: frosted monitor dialog, background blur and responsive UI motion

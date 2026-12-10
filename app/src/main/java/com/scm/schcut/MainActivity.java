@@ -300,7 +300,7 @@ public final class MainActivity extends Activity {
         String label;
         switch(updatePhase){
             case CHECKING:label="Проверка";break;
-            case AVAILABLE:label="Скачать";break;
+            case AVAILABLE:label=release==null?"Скачать":"Скачать "+release.name.replaceFirst("^v(?=[0-9])","");break;
             case DOWNLOADING:label=percent>=100?"Проверка APK":percent<0?"Загрузка…":"Загрузка  "+percent+"%";break;
             case READY:label="Установить";break;
             default:label="Обновления";break;

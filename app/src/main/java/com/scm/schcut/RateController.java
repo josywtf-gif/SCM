@@ -26,6 +26,15 @@ final class RateController {
     private static final AtomicBoolean BUSY = new AtomicBoolean();
     private static SharedPreferences prefs(Context c) { return c.getSharedPreferences("rate", Context.MODE_PRIVATE); }
     static boolean active(Context c) { return prefs(c).getBoolean("saved", false); }
+    static boolean confirmed(Context c) {
+        return active(c)&&prefs(c).getBoolean("confirmed",false)&&at60(c);
+    }
+    static String tileSubtitle(Context c) {
+        if(busy())return "Переключение";
+        if(!active(c))return "Авто / исходная";
+        if(confirmed(c))return "60 Гц • восстановить";
+        return "Не подтверждено • сброс";
+    }
     static boolean busy() { return BUSY.get(); }
     static boolean ready() {
         try { return Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED; }
@@ -35,6 +44,10 @@ final class RateController {
     private static void diagnostic(Context c,String s) { c.getSharedPreferences("rate_diagnostics",Context.MODE_PRIVATE).edit().putString("last",s).apply(); }
     private static Display display(Context c) { return c.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY); }
     private static float measured(Context c) { Display d=display(c);return d==null?0:d.getMode().getRefreshRate(); }
+    private static boolean at60(Context c){
+        Display d=display(c);
+        return d!=null&&Math.abs(d.getMode().getRefreshRate()-60f)<.7f&&Math.abs(d.getRefreshRate()-60f)<.7f;
+    }
     private static float mode60(Context c) {
         Display d = c.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
         if (d == null) return 0;
@@ -54,10 +67,13 @@ final class RateController {
     }
     private static void restore(IRateService s, int user, SharedPreferences p) throws Exception {
         Exception failure = null;
+        if(!p.edit().putBoolean("confirmed",false).commit()) throw new IllegalStateException("Не удалось сохранить состояние");
+        if(p.contains("preferred")) { try { s.setPreferredMode(p.getString("preferred","null")); } catch(Exception e){failure=e;} }
         try { if(p.contains("peak")) write(s, user, 1, p.getString("peak", "null")); } catch (Exception e) { failure = e; }
         try { if(p.contains("min")) write(s, user, 0, p.getString("min", "null")); } catch (Exception e) { failure = e; }
         if(p.contains("vendor")) { try { write(s,user,2,p.getString("vendor","null")); } catch(Exception e){failure=e;} }
         if(p.contains("miui")) { try { write(s,user,3,p.getString("miui","null")); } catch(Exception e){failure=e;} }
+        if(p.contains("secureUser")) { try { write(s,user,4,p.getString("secureUser","null")); } catch(Exception e){failure=e;} }
         if (failure != null) throw failure;
         if (!p.edit().clear().commit()) throw new IllegalStateException("Не удалось сохранить состояние");
     }
@@ -77,7 +93,7 @@ final class RateController {
             AtomicReference<IRateService> service = new AtomicReference<>();
             CountDownLatch connected = new CountDownLatch(1);
             Shizuku.UserServiceArgs args = new Shizuku.UserServiceArgs(new ComponentName(c, RateService.class))
-                .processNameSuffix("rate").daemon(false).version(4);
+                .processNameSuffix("rate").daemon(false).version(5);
             ServiceConnection connection = new ServiceConnection() {
                 @Override public void onServiceConnected(ComponentName n, IBinder binder) {
                     service.set(IRateService.Stub.asInterface(binder)); connected.countDown();
@@ -119,37 +135,49 @@ final class RateController {
                     if (target==0) throw new IllegalStateException("Режим 60 Гц не обнаружен");
                     String targetValue=Float.toString(target);
                     String route="Android";
-                    String miui="null";
+                    String miui="null",secureUser="null",preferred="не запрошен";
+                    float before=measured(c);
                     try {
                         if(isXiaomi()){
                             miui=s.readRate(user,3);
-                            // Only change an existing, plausible rate key. Never create vendor settings.
-                            if(valid(miui)&&!"null".equals(miui)&&Float.parseFloat(miui)>=30&&Float.parseFloat(miui)<=240){
-                                route="HyperOS secure.miui_refresh_rate";
-                                if(!p.edit().putString("miui",miui).putBoolean("saved",true).commit())
+                            secureUser=s.readRate(user,4);
+                            // Known HyperOS variants expose a selector (0/1) or literal Hz.
+                            if(valid(miui)&&!"null".equals(miui)&&(Float.parseFloat(miui)==0||isNumericHz(c,miui))){
+                                route="HyperOS secure";
+                                if(!p.edit().putString("miui",miui).putBoolean("saved",true).putBoolean("confirmed",false).commit())
                                     throw new IllegalStateException("Не удалось сохранить исходный режим");
-                                write(s,user,3,"60");
-                                if(!await60(c)){
-                                    // Keep the vendor limit and try the standard range only if needed.
-                                    route+=" + Android";
-                                    applyStandard(c,s,user,p,targetValue);
+                                if(valid(secureUser)&&!"null".equals(secureUser)){
+                                    float v=Float.parseFloat(secureUser);
+                                    String value=(v==0||v==1)?"1":isNumericHz(c,secureUser)?"60":null;
+                                    if(value!=null){
+                                        if(!p.edit().putString("secureUser",secureUser).commit())throw new IllegalStateException("Не удалось сохранить исходный режим");
+                                        write(s,user,4,value);
+                                    }
                                 }
-                            } else {
-                                route="Android (ключ HyperOS отсутствует или неизвестен)";
-                                applyStandard(c,s,user,p,targetValue);
+                                write(s,user,3,"60");
                             }
-                        } else applyStandard(c,s,user,p,targetValue);
-                        if(!await60(c)) throw new IllegalStateException("Прошивка не применила 60 Гц");
-                    } catch (Exception e) {
+                        }
+                        route+=" + диапазон Android";
+                        applyStandard(c,s,user,p,targetValue);
+                        if(isXiaomi()&&!await60(c)&&android.os.Build.VERSION.SDK_INT>=31){
+                            route+=" + DisplayManager";
+                            Display d=display(c);Display.Mode mode=d.getMode();
+                            preferred=s.preferredMode();
+                            if(!p.edit().putString("preferred",preferred).commit())throw new IllegalStateException("Не удалось сохранить исходный режим");
+                            s.setPreferredMode(mode.getPhysicalWidth()+" "+mode.getPhysicalHeight()+" "+targetValue);
+                        }
+                        if(!await60(c))throw new IllegalStateException("Прошивка не применила 60 Гц");
+                        if(!p.edit().putBoolean("confirmed",true).commit())throw new IllegalStateException("Не удалось сохранить подтверждение");
+                    } catch(Exception e) {
                         String detail="Диагностика 60 Гц: "+android.os.Build.MANUFACTURER+" "+android.os.Build.MODEL
                             +" • SDK "+android.os.Build.VERSION.SDK_INT+"\n"+route+"\n"
-                            +"Исходный miui_refresh_rate: "+miui+" • текущий режим: "+measured(c)+" Гц\n"
-                            +"Shizuku UID: "+Shizuku.getUid()+"\n"+e.getMessage();
+                            +"miui_refresh_rate="+miui+"; secure.user_refresh_rate="+secureUser+"\n"
+                            +"Preferred: "+preferred+"\n"
+                            +"До: "+before+" Гц; после: "+measured(c)+" Гц\n"
+                            +e.getMessage();
                         diagnostic(c,detail);
-                        if(active(c)) {
-                            try { restore(s, user, p); } catch (Exception ignored) {
-                                throw new IllegalStateException("Нужно повторно нажать для восстановления");
-                            }
+                        if(active(c)){
+                            try{restore(s,user,p);}catch(Exception ignored){throw new IllegalStateException("Не удалось восстановить исходный режим. Нажмите плитку повторно");}
                         }
                         throw e;
                     }
@@ -176,7 +204,7 @@ final class RateController {
     private static void applyStandard(Context c,IRateService s,int user,SharedPreferences p,String target) throws Exception{
         String min=s.readRate(user,0),peak=s.readRate(user,1);
         if(!valid(min)||!valid(peak))throw new IllegalStateException("Не удалось прочитать исходный режим");
-        if(!p.edit().putString("min",min).putString("peak",peak).putBoolean("saved",true).commit())
+        if(!p.edit().putString("min",min).putString("peak",peak).putBoolean("saved",true).putBoolean("confirmed",false).commit())
             throw new IllegalStateException("Не удалось сохранить исходный режим");
         write(s,user,0,target);write(s,user,1,target);
         if(!isXiaomi()&&!await60(c)){
@@ -189,10 +217,9 @@ final class RateController {
     }
     private static boolean await60(Context c) throws InterruptedException {
         int confirmed=0;
-        for(int i=0;i<8;i++){
+        for(int i=0;i<15;i++){
             Thread.sleep(180);
-            float hz=measured(c);
-            if(Math.abs(hz-60f)<.7f){if(++confirmed>=3)return true;}else confirmed=0;
+            if(at60(c)){if(++confirmed>=6)return true;}else confirmed=0;
         }
         return false;
     }

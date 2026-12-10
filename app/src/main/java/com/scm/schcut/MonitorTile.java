@@ -9,6 +9,16 @@ import android.service.quicksettings.TileService;
 import android.widget.Toast;
 
 public final class MonitorTile extends TileService {
+    private static java.lang.ref.WeakReference<MonitorTile> bound=new java.lang.ref.WeakReference<>(null);
+    @Override public void onCreate(){super.onCreate();bound=new java.lang.ref.WeakReference<>(this);}
+    @Override public void onDestroy(){
+        if(bound.get()==this)bound.clear();
+        super.onDestroy();
+    }
+    static void refreshBound(){
+        MonitorTile tile=bound.get();
+        if(tile!=null){try{tile.refresh();}catch(RuntimeException ignored){}}
+    }
     @Override public void onTileAdded(){super.onTileAdded();MonitorAccess.record(this,true);}
     @Override public void onTileRemoved(){super.onTileRemoved();MonitorAccess.record(this,false);MonitorOverlay.stop(this);}
     @Override public void onStartListening(){super.onStartListening();refresh();}
@@ -31,8 +41,9 @@ public final class MonitorTile extends TileService {
     private void refresh(){
         Tile t=getQsTile();if(t==null)return;
         t.setLabel("Мониторинг");
-        t.setState(MonitorOverlay.active()?Tile.STATE_ACTIVE:MonitorOverlay.starting()?Tile.STATE_UNAVAILABLE:Tile.STATE_INACTIVE);
-        if(Build.VERSION.SDK_INT>=29)t.setSubtitle(MonitorOverlay.active()?"Включён":"Выключен");
+        // Never disable clicks: a second tap must cancel even an in-flight start.
+        t.setState(MonitorOverlay.active()?Tile.STATE_ACTIVE:Tile.STATE_INACTIVE);
+        if(Build.VERSION.SDK_INT>=29)t.setSubtitle(MonitorOverlay.active()?"Включён":MonitorOverlay.starting()?"Запуск • отменить":"Выключен");
         t.updateTile();
     }
 }

@@ -95,3 +95,5 @@ jobs:
 # Release: startup-safe native window insets and inline updater
 
 # Release: verified tile state and reversible HyperOS display mode fallback
+
+# Release: read-only on-device refresh-rate comparison diagnostics

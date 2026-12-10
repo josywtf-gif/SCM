@@ -103,3 +103,5 @@ jobs:
 # Release: observed Xiaomi three-key refresh-rate profile
 
 # Release: live refresh mode and active tile snapshot
+
+# Release: translucent title overlay without clipping scrolling cards

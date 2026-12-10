@@ -48,6 +48,11 @@ public final class MainActivity extends Activity {
     private File downloaded;
     private LinearLayout root, header, body;
     private WaveBackground waves;
+    private ListView appsList;
+    private java.util.List<AppAccess.Entry> apps=java.util.Collections.emptyList();
+    private boolean appsLoading, appActionBusy;
+    private String appsError;
+    private int appsGeneration, appsPosition, appsOffset;
     private TextView updateText;
     private FrameLayout updateCapsule;
     private ProgressBar progress;
@@ -100,6 +105,7 @@ public final class MainActivity extends Activity {
         if(waves!=null) waves.setRunning(true);
         externalPermission=false;
         if(root!=null) render();
+        if(page==PAGE_APPS&&!appsLoading)refreshApps();
         root.post(()->{if(resumed){
             maybePromptPermissions();syncTile();syncMonitor();
             if(monitorPermissionPending&&Settings.canDrawOverlays(this)&&RateController.ready()){
@@ -240,6 +246,8 @@ public final class MainActivity extends Activity {
     private void render(){
         if(isFinishing()||isDestroyed()) return;
         final boolean pageChanged=renderedPage!=page;
+        rememberAppsPosition();
+        appsList=null;
         renderedPage=page;
         if(root!=null) root.setBackground(null);
         root=vertical();if(waves==null) waves=new WaveBackground(dark,getResources().getDisplayMetrics().density);
@@ -260,9 +268,19 @@ public final class MainActivity extends Activity {
         header.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
             dark?new int[]{0xB3181420,0x96181420,0x00181420}:new int[]{0xCCFAF8FC,0xAAFAF8FC,0x00FAF8FC}));
         final LinearLayout overlayHeader=header;
-        final ScrollView scroll=new ElasticScrollView(this);
+        final android.view.ViewGroup scroll;
+        body=vertical();body.setPadding(dp(20),0,dp(20),dp(20));
+        if(page==PAGE_APPS){
+            appsList=new ListView(this);
+            appsList.setDivider(null);appsList.setDividerHeight(0);
+            appsList.setCacheColorHint(Color.TRANSPARENT);
+            appsList.setSelector(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            appsList.setVerticalScrollBarEnabled(false);
+            scroll=appsList;
+        }else{
+            ScrollView content=new ElasticScrollView(this);content.addView(body);scroll=content;
+        }
         scroll.setClipToPadding(false);scroll.setClipChildren(true);
-        body=vertical();body.setPadding(dp(20),0,dp(20),dp(20));scroll.addView(body);
         FrameLayout stage=new FrameLayout(this){
             @Override protected void onMeasure(int widthSpec,int heightSpec){
                 // Reserve the title's actual measured height before laying out scrolling content,
@@ -270,7 +288,10 @@ public final class MainActivity extends Activity {
                 overlayHeader.measure(View.MeasureSpec.makeMeasureSpec(View.MeasureSpec.getSize(widthSpec),View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
                 int top=overlayHeader.getMeasuredHeight();
-                if(scroll.getPaddingTop()!=top)scroll.setPadding(0,top,0,0);
+                int horizontal=scroll instanceof ListView?dp(20):0;
+                int bottom=scroll instanceof ListView?dp(8):0;
+                if(scroll.getPaddingTop()!=top||scroll.getPaddingLeft()!=horizontal)
+                    scroll.setPadding(horizontal,top,horizontal,bottom);
                 super.onMeasure(widthSpec,heightSpec);
             }
         };
@@ -296,6 +317,7 @@ public final class MainActivity extends Activity {
         }
         setContentView(root);
         if(pageChanged){enterMotion(scroll,8,220);enterMotion(header,4,190);}
+        if(pageChanged&&page==PAGE_APPS)refreshApps();
         final LinearLayout attachedRoot=root;
         attachedRoot.post(()->{
             if(isDestroyed()||isFinishing()||root!=attachedRoot||!attachedRoot.isAttachedToWindow())return;
@@ -311,8 +333,133 @@ public final class MainActivity extends Activity {
             attachedRoot.requestApplyInsets();
         });
     }
+    private void rememberAppsPosition(){
+        if(appsList!=null&&appsList.getChildCount()>0){
+            appsPosition=appsList.getFirstVisiblePosition();
+            appsOffset=appsList.getChildAt(0).getTop()-appsList.getPaddingTop();
+        }
+    }
     private void applications(){
         heading(body,"SCM","Приложения");
+        appsList.setAdapter(new AppsAdapter());
+        appsList.setOnItemClickListener((parent,view,position,id)->{
+            Object item=parent.getItemAtPosition(position);
+            if(item instanceof AppAccess.Entry&&!appsLoading&&!appActionBusy)showAppActions((AppAccess.Entry)item);
+        });
+        restoreAppsPosition();
+    }
+    private void restoreAppsPosition(){
+        if(appsList!=null&&!apps.isEmpty()){
+            ListView list=appsList;
+            list.setSelectionFromTop(Math.min(appsPosition,list.getCount()-1),appsOffset);
+        }
+    }
+    private void refreshApps(){
+        if(isDestroyed()||isFinishing())return;
+        int generation=++appsGeneration;
+        boolean showSystem=prefs.getBoolean("showSystemApps",false);
+        appsLoading=true;appsError=null;
+        if(appsList!=null)((BaseAdapter)appsList.getAdapter()).notifyDataSetChanged();
+        AppAccess.load(this,showSystem,(result,error)->{
+            if(isDestroyed()||isFinishing()||generation!=appsGeneration)return;
+            rememberAppsPosition();appsLoading=false;appsError=error;
+            apps=result;
+            if(appsList!=null){
+                ((BaseAdapter)appsList.getAdapter()).notifyDataSetChanged();restoreAppsPosition();
+            }
+        });
+    }
+    private final class AppsAdapter extends BaseAdapter {
+        private int disabledStart(){
+            for(int i=0;i<apps.size();i++)if(!apps.get(i).enabled)return i;
+            return -1;
+        }
+        @Override public int getCount(){return Math.max(1,apps.size()+(disabledStart()>=0?1:0));}
+        @Override public Object getItem(int i){
+            int section=disabledStart();
+            if(apps.isEmpty()||i==section)return null;
+            return apps.get(section>=0&&i>section?i-1:i);
+        }
+        @Override public long getItemId(int i){return i;}
+        @Override public boolean areAllItemsEnabled(){return false;}
+        @Override public boolean isEnabled(int i){return getItem(i)!=null&&!appsLoading&&!appActionBusy;}
+        @Override public View getView(int i,View recycled,android.view.ViewGroup parent){
+            LinearLayout outer=vertical();outer.setPadding(0,0,0,dp(10));
+            Object item=getItem(i);
+            if(item==null&&!apps.isEmpty()){
+                View line=new View(MainActivity.this);line.setBackgroundColor(color(dark?"#44BFB7C8":"#44746B80"));
+                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(1));lp.setMargins(0,dp(14),0,dp(14));outer.addView(line,lp);
+                outer.addView(text("Отключённые  •  "+(apps.size()-disabledStart()),16,muted(),true));
+                gap(outer,8);return outer;
+            }
+            LinearLayout row=horizontal();row.setBackground(glass(false,23));pad(row,13);
+            outer.addView(row,new LinearLayout.LayoutParams(-1,-2));
+            if(item==null){
+                TextView empty=text(appsLoading?"Загрузка приложений…":appsError!=null?appsError:"Нет приложений",15,muted(),false);
+                row.addView(empty,new LinearLayout.LayoutParams(-1,-2));return outer;
+            }
+            AppAccess.Entry app=(AppAccess.Entry)item;
+            ImageView image=new ImageView(MainActivity.this);
+            image.setImageDrawable(app.icon(getPackageManager()));
+            if(!app.enabled){
+                android.graphics.ColorMatrix gray=new android.graphics.ColorMatrix();gray.setSaturation(0f);
+                image.setColorFilter(new android.graphics.ColorMatrixColorFilter(gray));image.setAlpha(.60f);
+                row.setBackground(rounded(color(dark?"#554B4852":"#70D8D6DB"),23));
+            }
+            row.addView(image,new LinearLayout.LayoutParams(dp(42),dp(42)));
+            LinearLayout labels=vertical();labels.setPadding(dp(12),0,dp(8),0);
+            TextView name=text(app.label,17,app.enabled?fg():muted(),true);name.setMaxLines(2);labels.addView(name);
+            TextView pkg=text(app.pkg,12,muted(),false);pkg.setMaxLines(2);
+            pkg.setEllipsize(android.text.TextUtils.TruncateAt.END);labels.addView(pkg);
+            labels.addView(text((app.system?"Системное • ":"")+app.stateLabel(),13,muted(),false));
+            row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+            row.addView(text("›",24,muted(),false));
+            return outer;
+        }
+    }
+    private void showAppActions(AppAccess.Entry app){
+        android.app.Dialog dialog=new android.app.Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout panel=glassDialogPanel();
+        panel.addView(text(app.label,21,fg(),true));gap(panel,5);
+        panel.addView(text(app.pkg,13,muted(),false));gap(panel,6);
+        panel.addView(text((app.system?"Системное приложение • ":"")+app.stateLabel(),14,accent(),false));
+        if(AppAccess.protectedPackage(app.pkg)){
+            gap(panel,12);panel.addView(text("Защищено: отключение или остановка может лишить доступа к SCM или Android.",14,muted(),false));
+            if(!app.enabled)addButton(panel,"Включить",true,()->{dialog.dismiss();runAppAction(app,AppAccess.ENABLE);});
+        }else{
+            if(app.system){gap(panel,12);panel.addView(text("Изменение системного приложения может нарушить работу телефона. Данные не удаляются.",14,muted(),false));}
+            if(app.enabled){
+                addButton(panel,"Остановить",false,()->{dialog.dismiss();confirmAppAction(app,AppAccess.STOP);});
+                addButton(panel,"Отключить",false,()->{dialog.dismiss();confirmAppAction(app,AppAccess.DISABLE);});
+            }else addButton(panel,"Включить",true,()->{dialog.dismiss();runAppAction(app,AppAccess.ENABLE);});
+        }
+        showGlassDialog(dialog,panel);
+    }
+    private void confirmAppAction(AppAccess.Entry app,int action){
+        if(!app.system&&action==AppAccess.STOP){runAppAction(app,action);return;}
+        android.app.Dialog dialog=new android.app.Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout panel=glassDialogPanel();
+        String verb=action==AppAccess.STOP?"Остановить":"Отключить";
+        panel.addView(text(verb+" приложение?",21,fg(),true));gap(panel,10);
+        panel.addView(text(app.label+"\n"+(app.system?"Системные функции могут перестать работать. ":"")+
+            (action==AppAccess.STOP?"Остановка завершит процессы приложения.":"Приложение можно снова включить в SCM.")+" Данные сохранятся.",14,muted(),false));
+        addButton(panel,verb,true,()->{dialog.dismiss();runAppAction(app,action);});
+        addButton(panel,"Отмена",false,dialog::dismiss);
+        showGlassDialog(dialog,panel);
+    }
+    private void runAppAction(AppAccess.Entry app,int action){
+        if(appActionBusy)return;
+        if(!RateController.ready()){requestShizuku();return;}
+        appActionBusy=true;
+        if(appsList!=null)((BaseAdapter)appsList.getAdapter()).notifyDataSetChanged();
+        AppAccess.change(this,app.pkg,action,error->{
+            if(isDestroyed()||isFinishing())return;
+            appActionBusy=false;
+            toast(error==null?(action==AppAccess.STOP?"Приложение остановлено":action==AppAccess.DISABLE?"Приложение отключено":"Приложение включено"):error);
+            refreshApps();
+        });
     }
     private void home(){
         heading(body,"SCM","Быстрые ярлыки");
@@ -504,6 +651,22 @@ public final class MainActivity extends Activity {
         options.addView(light,new LinearLayout.LayoutParams(0,-2,1));
         View spacer=new View(this);options.addView(spacer,new LinearLayout.LayoutParams(dp(8),1));
         options.addView(night,new LinearLayout.LayoutParams(0,-2,1));theme.addView(options);
+        LinearLayout appsSettings=card(body);
+        appsSettings.addView(text("Приложения",19,fg(),true));gap(appsSettings,12);
+        LinearLayout row=horizontal();
+        TextView label=text("Показать системные приложения",16,fg(),false);
+        row.addView(label,new LinearLayout.LayoutParams(0,-2,1));
+        Switch showSystem=new Switch(this);
+        showSystem.setChecked(prefs.getBoolean("showSystemApps",false));
+        showSystem.setContentDescription("Показать системные приложения");
+        showSystem.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
+        showSystem.setTrackTintList(ColorStateList.valueOf(showSystem.isChecked()?accent():muted()));
+        showSystem.setOnCheckedChangeListener((b,checked)->{
+            prefs.edit().putBoolean("showSystemApps",checked).apply();
+            apps=java.util.Collections.emptyList();appsPosition=0;appsOffset=0;++appsGeneration;appsLoading=false;
+            showSystem.setTrackTintList(ColorStateList.valueOf(checked?accent():muted()));
+        });
+        row.addView(showSystem);appsSettings.addView(row);
     }
     private void settingsFooter(){
         LinearLayout foot=vertical();

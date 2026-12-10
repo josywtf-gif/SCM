@@ -12,4 +12,8 @@
         <item name="android:windowBackground">#16131C</item>
     </style>
     <string name="rate_tile">Частота экрана</string>
+    <style name="ScmDialogAnimation" parent="@android:style/Animation.Dialog">
+        <item name="android:windowEnterAnimation">@anim/scm_dialog_enter</item>
+        <item name="android:windowExitAnimation">@anim/scm_dialog_exit</item>
+    </style>
 </resources>

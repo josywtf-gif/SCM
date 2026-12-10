@@ -135,3 +135,5 @@ jobs:
 # Release: reversible package suspension and readable package-manager errors
 
 # Release: inactive and suspended applications grouped at the top
+
+# Release: remove redundant settings back icon

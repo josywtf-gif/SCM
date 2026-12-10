@@ -240,16 +240,17 @@ public final class MainActivity extends Activity {
         LinearLayout row=horizontal();
         TextView label=text(title,31,fg(),true);
         row.addView(label,new LinearLayout.LayoutParams(0,-2,1));
-        boolean inSettings=page==PAGE_SETTINGS;
-        TextView shortcut=text(inSettings?"‹":"⚙",25,fg(),false);
-        shortcut.setGravity(Gravity.CENTER);
-        shortcut.setBackground(controlGlass(false,24));
-        shortcut.setContentDescription(inSettings?"Назад":"Настройки");
-        shortcut.setFocusable(true);pressMotion(shortcut);
-        shortcut.setOnClickListener(v->navigate(inSettings?settingsReturnPage:PAGE_SETTINGS));
-        LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(dp(48),dp(48));
-        sp.setMargins(dp(10),0,0,0);
-        row.addView(shortcut,sp);
+        if(page!=PAGE_SETTINGS){
+            TextView shortcut=text("⚙",25,fg(),false);
+            shortcut.setGravity(Gravity.CENTER);
+            shortcut.setBackground(controlGlass(false,24));
+            shortcut.setContentDescription("Настройки");
+            shortcut.setFocusable(true);pressMotion(shortcut);
+            shortcut.setOnClickListener(v->navigate(PAGE_SETTINGS));
+            LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(dp(48),dp(48));
+            sp.setMargins(dp(10),0,0,0);
+            row.addView(shortcut,sp);
+        }
         header.addView(row,new LinearLayout.LayoutParams(-1,-2));gap(header,5);
         if(!subtitle.isEmpty())header.addView(text(subtitle,15,muted(),false));
         gap(header,page==PAGE_APPS?12:22);

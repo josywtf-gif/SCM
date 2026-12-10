@@ -136,9 +136,9 @@ final class RateController {
                                 }
                             } else {
                                 route="Android (ключ HyperOS отсутствует или неизвестен)";
-                                applyStandard(s,user,p,targetValue);
+                                applyStandard(c,s,user,p,targetValue);
                             }
-                        } else applyStandard(s,user,p,targetValue);
+                        } else applyStandard(c,s,user,p,targetValue);
                         if(!await60(c)) throw new IllegalStateException("Прошивка не применила 60 Гц");
                     } catch (Exception e) {
                         String detail="Диагностика 60 Гц: "+android.os.Build.MANUFACTURER+" "+android.os.Build.MODEL

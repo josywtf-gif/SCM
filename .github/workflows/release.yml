@@ -75,3 +75,5 @@ jobs:
 # Release: system bar safe area and HyperOS compilation fix
 
 # Release: inline update capsule with embedded download progress
+
+# Release: startup-safe native window insets and inline updater

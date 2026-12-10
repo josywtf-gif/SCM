@@ -111,3 +111,5 @@ jobs:
 # Release: remove temporary refresh-rate diagnostics after successful device test
 
 # Release: independent touch-through CPU and battery monitoring tile
+
+# Release: reliable monitor tile toggle and immediate overlay teardown

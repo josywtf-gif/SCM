@@ -6,5 +6,6 @@ interface IRateService {
     void setTile(int user, boolean enabled) = 4;
     String preferredMode() = 5;
     void setPreferredMode(String mode) = 6;
+    String rateSnapshot(int user) = 7;
     void destroy() = 16777114;
 }

@@ -9,6 +9,8 @@ import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.ClipDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -32,12 +34,14 @@ public final class MainActivity extends Activity {
     private SharedPreferences prefs;
     private boolean dark, updateBusy, promptInFlight, shizukuAsked, installAsked, permissionDialog, externalPermission, resumed, tileChanging;
     private int page, percent=-1;
-    private String updateStatus="Проверьте наличие новой версии";
+    private enum UpdatePhase { IDLE, CHECKING, AVAILABLE, DOWNLOADING, READY }
+    private UpdatePhase updatePhase=UpdatePhase.IDLE;
     private Updater.Release release;
     private File downloaded;
     private LinearLayout root, header, body;
     private WaveBackground waves;
-    private TextView updateText, statusText;
+    private TextView updateText;
+    private FrameLayout updateCapsule;
     private ProgressBar progress;
     private final ExecutorService updates=Executors.newSingleThreadExecutor();
     private final Shizuku.OnRequestPermissionResultListener permissionListener=(request,result)->{
@@ -65,7 +69,7 @@ public final class MainActivity extends Activity {
         if(dark) setTheme(R.style.AppThemeDark);
         super.onCreate(b);
         WindowCompat.setDecorFitsSystemWindows(getWindow(),false);
-        if(b!=null) page=b.getInt("page",0);
+        if(b!=null) page=Math.min(2,b.getInt("page",0));
         render();
         Shizuku.addRequestPermissionResultListener(permissionListener);
         Shizuku.addBinderDeadListener(binderDead);
@@ -87,7 +91,7 @@ public final class MainActivity extends Activity {
         super.onStop();
     }
     @Override public void onBackPressed() {
-        if(page>=2){page=page==3?2:1;render();}else super.onBackPressed();
+        if(page==2){page=1;render();}else super.onBackPressed();
     }
     @Override protected void onSaveInstanceState(Bundle out) { out.putInt("page",page); super.onSaveInstanceState(out); }
     @Override protected void onDestroy() {
@@ -169,8 +173,8 @@ public final class MainActivity extends Activity {
         scroll.setClipToPadding(true);scroll.setClipChildren(true);
         body=vertical();body.setPadding(dp(20),0,dp(20),dp(20));scroll.addView(body);
         root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        updateText=null;progress=null;statusText=null;
-        if(page==0) home();else if(page==1) {settings(); settingsFooter();}else if(page==2) about();else updatesPage();
+        updateText=null;updateCapsule=null;progress=null;
+        if(page==0) home();else if(page==1) {settings(); settingsFooter();}else about();
         LinearLayout nav=horizontal();
         String[] names={"⌂  Главная","⚙  Настройки"};
         for(int i=0;i<2;i++){
@@ -231,27 +235,60 @@ public final class MainActivity extends Activity {
         foot.addView(button("О программе   •   "+BuildConfig.VERSION_NAME+"   ›",false,()->{page=2;render();}),new LinearLayout.LayoutParams(-1,-2));
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(dp(20),dp(6),dp(20),dp(12));root.addView(foot,lp);
     }
-    private void updatesPage(){
-        heading(body,"Обновления","GitHub • SCM");
-        LinearLayout up=card(body);
-        up.addView(text("Обновления",19,fg(),true));gap(up,7);
-        up.addView(text("Установлена версия "+BuildConfig.VERSION_NAME,14,muted(),false));gap(up,12);
-        updateText=text(updateStatus,14,fg(),false);up.addView(updateText);gap(up,10);
+    private void addUpdateCapsule(LinearLayout parent){
+        gap(parent,12);
+        updateCapsule=new FrameLayout(this);
+        updateCapsule.setBackground(glass(true,25));
+        updateCapsule.setClipToOutline(true);
+        updateCapsule.setClickable(true);updateCapsule.setFocusable(true);
+        // Full-width progress is drawn inside the same fixed-size capsule.
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
-        progress.setMax(100);progress.setProgressTintList(ColorStateList.valueOf(accent()));
-        if(!dark)progress.setProgressBackgroundTintList(ColorStateList.valueOf(color("#B8AEC5")));
-        progress.setIndeterminate(percent<0);if(percent>=0)progress.setProgress(percent);
-        progress.setVisibility(updateBusy||downloaded!=null?View.VISIBLE:View.GONE);
-        up.addView(progress,new LinearLayout.LayoutParams(-1,dp(9)));
-        if(release!=null&&!release.notes.isEmpty()){
-            gap(up,10);TextView notes=text(release.notes,13,muted(),false);notes.setMaxLines(6);up.addView(notes);
+        progress.setMax(100);
+        GradientDrawable fill=gradient(dark?"#D6BD519B":"#DBBE78B4",dark?"#D68F6BD1":"#D9A48BDB",25);
+        ClipDrawable clip=new ClipDrawable(fill,Gravity.LEFT,ClipDrawable.HORIZONTAL);
+        LayerDrawable layers=new LayerDrawable(new android.graphics.drawable.Drawable[]{
+            new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT),clip});
+        layers.setId(0,android.R.id.background);layers.setId(1,android.R.id.progress);
+        progress.setProgressDrawable(layers);
+        progress.setIndeterminateTintList(ColorStateList.valueOf(accent()));
+        progress.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        progress.setVisibility(View.INVISIBLE);
+        updateCapsule.addView(progress,new FrameLayout.LayoutParams(-1,-1));
+        updateText=text("Обновления",15,selectedText(),true);
+        updateText.setGravity(Gravity.CENTER);
+        updateText.setSingleLine(true);
+        updateText.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        updateCapsule.addView(updateText,new FrameLayout.LayoutParams(-1,-1));
+        updateCapsule.setOnClickListener(v->{
+            switch(updatePhase){
+                case IDLE:check();break;
+                case AVAILABLE:download();break;
+                case READY:install();break;
+                default:break;
+            }
+        });
+        parent.addView(updateCapsule,new LinearLayout.LayoutParams(-1,dp(50)));
+        refreshUpdateCapsule();
+    }
+    private void refreshUpdateCapsule(){
+        if(updateCapsule==null||updateText==null||progress==null)return;
+        String label;
+        switch(updatePhase){
+            case CHECKING:label="Проверка";break;
+            case AVAILABLE:label="Скачать";break;
+            case DOWNLOADING:label=percent>=100?"Проверка APK":percent<0?"Загрузка…":"Загрузка  "+percent+"%";break;
+            case READY:label="Установить";break;
+            default:label="Обновления";break;
         }
-        if(!updateBusy){
-            if(downloaded!=null&&downloaded.isFile()) addButton(up,"Установить обновление",true,this::install);
-            else if(release!=null) addButton(up,"Скачать "+release.name,true,this::download);
-            addButton(up,"Проверить обновления",false,this::check);
-        }
-        addButton(body,"Назад",false,()->{page=2;render();});
+        boolean loading=updatePhase==UpdatePhase.DOWNLOADING;
+        progress.setVisibility(loading?View.VISIBLE:View.INVISIBLE);
+        if(loading){
+            progress.setIndeterminate(percent<0);
+            if(percent>=0)progress.setProgress(Math.min(100,percent));
+        }else{progress.setIndeterminate(false);progress.setProgress(0);}
+        updateText.setText(label);
+        updateCapsule.setContentDescription(label);
+        updateCapsule.setEnabled(updatePhase!=UpdatePhase.CHECKING&&!loading);
     }
     private void about(){
         heading(body,"О программе","Информация о SCM");
@@ -264,7 +301,7 @@ public final class MainActivity extends Activity {
         c.addView(text("Ярлыки быстрых настроек Android",14,muted(),false));
         String diagnostic=RateController.lastDiagnostic(this);
         if(!diagnostic.isEmpty()){gap(c,12);TextView info=text(diagnostic,12,muted(),false);info.setTextIsSelectable(true);c.addView(info);}
-        addButton(c,"Обновления",true,()->{page=3;render();});
+        addUpdateCapsule(c);
         addButton(c,"GitHub",false,()->startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/"+Updater.REPO))));
         addButton(c,"Назад",false,()->{page=1;render();});
     }
@@ -312,32 +349,49 @@ public final class MainActivity extends Activity {
         catch(Exception e){externalPermission=false;toast("Откройте разрешение установки неизвестных приложений в настройках Android");}
     }
     private void check(){
-        if(updateBusy)return;updateBusy=true;release=null;downloaded=null;percent=-1;updateStatus="Проверка GitHub…";render();
+        if(updateBusy||updatePhase!=UpdatePhase.IDLE)return;
+        updateBusy=true;release=null;downloaded=null;percent=-1;
+        updatePhase=UpdatePhase.CHECKING;refreshUpdateCapsule();
         updates.execute(()->{
             try{Updater.Release r=Updater.check();runOnUiThread(()->{
-                if(isDestroyed())return;release=r;updateBusy=false;
-                updateStatus=r==null?"Новых доступных релизов нет":"Доступно обновление "+r.name;render();
-            });}catch(Exception e){updateError(e);}
+                if(isDestroyed()||isFinishing())return;
+                release=r;updateBusy=false;
+                updatePhase=r==null?UpdatePhase.IDLE:UpdatePhase.AVAILABLE;
+                refreshUpdateCapsule();
+                toast(r==null?"Обновлений нет":"Доступно обновление "+r.name);
+            });}catch(Exception e){updateError(e,false);}
         });
     }
     private void download(){
-        if(updateBusy||release==null)return;Updater.Release selected=release;updateBusy=true;percent=0;updateStatus="Начало загрузки…";render();
+        if(updateBusy||release==null||updatePhase!=UpdatePhase.AVAILABLE)return;
+        Updater.Release selected=release;updateBusy=true;percent=0;
+        updatePhase=UpdatePhase.DOWNLOADING;refreshUpdateCapsule();
         updates.execute(()->{
             try{
                 File f=Updater.download(getApplicationContext(),selected,(p,s)->runOnUiThread(()->{
-                    if(isDestroyed())return;percent=p;updateStatus=s+(p>=0?"  •  "+p+"%":"");
-                    if(updateText!=null)updateText.setText(updateStatus);
-                    if(progress!=null){progress.setIndeterminate(p<0);if(p>=0)progress.setProgress(p);}
+                    if(isDestroyed()||isFinishing())return;
+                    percent=p;refreshUpdateCapsule();
                 }));
-                runOnUiThread(()->{if(isDestroyed())return;downloaded=f;percent=100;updateBusy=false;updateStatus="APK загружен и проверен • 100%";render();});
-            }catch(Exception e){updateError(e);}
+                runOnUiThread(()->{
+                    if(isDestroyed()||isFinishing())return;
+                    downloaded=f;percent=100;updateBusy=false;
+                    updatePhase=UpdatePhase.READY;refreshUpdateCapsule();
+                });
+            }catch(Exception e){updateError(e,true);}
         });
     }
-    private void updateError(Exception e){
-        runOnUiThread(()->{if(isDestroyed())return;updateBusy=false;percent=-1;updateStatus="Ошибка: "+(e.getMessage()==null?"не удалось выполнить операцию":e.getMessage());render();});
+    private void updateError(Exception e,boolean wasDownload){
+        runOnUiThread(()->{
+            if(isDestroyed()||isFinishing())return;
+            updateBusy=false;percent=-1;downloaded=null;
+            updatePhase=wasDownload&&release!=null?UpdatePhase.AVAILABLE:UpdatePhase.IDLE;
+            refreshUpdateCapsule();
+            toast("Ошибка: "+(e.getMessage()==null?"не удалось выполнить операцию":e.getMessage()));
+        });
     }
     private void install(){
-        if(downloaded==null||release==null)return;
+        if(downloaded==null||release==null||updatePhase!=UpdatePhase.READY)return;
+        if(!downloaded.isFile()){downloaded=null;updatePhase=UpdatePhase.AVAILABLE;refreshUpdateCapsule();toast("Файл удалён. Скачайте обновление повторно");return;}
         if(!getPackageManager().canRequestPackageInstalls()){openInstallSettings();return;}
         try{
             Updater.verify(this,downloaded,release.code);

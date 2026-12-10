@@ -38,7 +38,8 @@ public final class MainActivity extends Activity {
     private SharedPreferences prefs;
     private boolean dark, updateBusy, promptInFlight, shizukuAsked, installAsked, permissionDialog, externalPermission, resumed, tileChanging;
     private boolean monitorChanging, monitorSyncing, monitorPermissionPending, monitorPermissionOnly;
-    private int page, percent=-1, renderedPage=-1;
+    private static final int PAGE_SHORTCUTS=0, PAGE_SETTINGS=1, PAGE_APPS=2;
+    private int page=PAGE_SHORTCUTS, settingsReturnPage=PAGE_SHORTCUTS, percent=-1, renderedPage=-1;
     private UpdatePhase displayedUpdatePhase;
     private android.app.Dialog aboutDialog;
     private enum UpdatePhase { IDLE, CHECKING, AVAILABLE, DOWNLOADING, READY }
@@ -81,7 +82,12 @@ public final class MainActivity extends Activity {
         if(dark) setTheme(R.style.AppThemeDark);
         super.onCreate(b);
         configureWindow();
-        if(b!=null){page=Math.max(0,Math.min(1,b.getInt("page",0)));monitorPermissionPending=b.getBoolean("monitorPending",false);monitorPermissionOnly=b.getBoolean("monitorPermissionOnly",false);}
+        if(b!=null){
+            page=Math.max(PAGE_SHORTCUTS,Math.min(PAGE_APPS,b.getInt("page",PAGE_SHORTCUTS)));
+            settingsReturnPage=b.getInt("settingsReturnPage",PAGE_SHORTCUTS)==PAGE_APPS?PAGE_APPS:PAGE_SHORTCUTS;
+            monitorPermissionPending=b.getBoolean("monitorPending",false);
+            monitorPermissionOnly=b.getBoolean("monitorPermissionOnly",false);
+        }
         if(getIntent().getBooleanExtra("monitor_permission",false)){monitorPermissionOnly=true;getIntent().removeExtra("monitor_permission");}
         render();
         Shizuku.addRequestPermissionResultListener(permissionListener);
@@ -109,9 +115,12 @@ public final class MainActivity extends Activity {
         super.onStop();
     }
     @Override public void onBackPressed() {
-        if(aboutDialog!=null&&aboutDialog.isShowing())aboutDialog.dismiss();else super.onBackPressed();
+        if(aboutDialog!=null&&aboutDialog.isShowing())aboutDialog.dismiss();
+        else if(page==PAGE_SETTINGS) navigate(settingsReturnPage);
+        else if(page==PAGE_APPS) navigate(PAGE_SHORTCUTS);
+        else super.onBackPressed();
     }
-    @Override protected void onSaveInstanceState(Bundle out) { out.putInt("page",page);out.putBoolean("monitorPending",monitorPermissionPending);out.putBoolean("monitorPermissionOnly",monitorPermissionOnly);super.onSaveInstanceState(out); }
+    @Override protected void onSaveInstanceState(Bundle out) { out.putInt("page",page);out.putInt("settingsReturnPage",settingsReturnPage);out.putBoolean("monitorPending",monitorPermissionPending);out.putBoolean("monitorPermissionOnly",monitorPermissionOnly);super.onSaveInstanceState(out); }
     @Override protected void onNewIntent(Intent intent){
         super.onNewIntent(intent);setIntent(intent);
         if(intent.getBooleanExtra("monitor_permission",false)){
@@ -187,9 +196,28 @@ public final class MainActivity extends Activity {
     private void addButton(LinearLayout parent,String title,boolean primary,Runnable action){
         gap(parent,12);parent.addView(button(title,primary,action),new LinearLayout.LayoutParams(-1,-2));
     }
+    private void navigate(int next){
+        if(page==next)return;
+        if(next==PAGE_SETTINGS)settingsReturnPage=page;
+        page=next;render();
+    }
     private void heading(LinearLayout parent,String title,String subtitle){
-        header.addView(text(title,31,fg(),true));gap(header,5);
-        header.addView(text(subtitle,15,muted(),false));gap(header,22);
+        LinearLayout row=horizontal();
+        TextView label=text(title,31,fg(),true);
+        row.addView(label,new LinearLayout.LayoutParams(0,-2,1));
+        boolean inSettings=page==PAGE_SETTINGS;
+        TextView shortcut=text(inSettings?"‹":"⚙",25,fg(),false);
+        shortcut.setGravity(Gravity.CENTER);
+        shortcut.setBackground(glass(false,24));
+        shortcut.setContentDescription(inSettings?"Назад":"Настройки");
+        shortcut.setFocusable(true);pressMotion(shortcut);
+        shortcut.setOnClickListener(v->navigate(inSettings?settingsReturnPage:PAGE_SETTINGS));
+        LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(dp(48),dp(48));
+        sp.setMargins(dp(10),0,0,0);
+        row.addView(shortcut,sp);
+        header.addView(row,new LinearLayout.LayoutParams(-1,-2));gap(header,5);
+        if(!subtitle.isEmpty())header.addView(text(subtitle,15,muted(),false));
+        gap(header,22);
     }
     private void configureWindow(){
         if(Build.VERSION.SDK_INT>=30){
@@ -250,17 +278,22 @@ public final class MainActivity extends Activity {
         stage.addView(scroll,new FrameLayout.LayoutParams(-1,-1));
         stage.addView(overlayHeader,new FrameLayout.LayoutParams(-1,-2,Gravity.TOP));
         root.addView(stage,new LinearLayout.LayoutParams(-1,0,1));
-        if(page==0) home();else {settings(); settingsFooter();}
-        LinearLayout nav=horizontal();
-        String[] names={"⌂  Главная","⚙  Настройки"};
-        for(int i=0;i<2;i++){
-            final int next=i;TextView b=text(names[i],14,(page==0?0:1)==i?selectedText():muted(),true);b.setGravity(Gravity.CENTER);
-            b.setBackground(glass((page==0?0:1)==i,25));
-            b.setMinHeight(dp(49));b.setFocusable(true);pressMotion(b);b.setOnClickListener(v->{if(page!=next){page=next;render();}});
-            if(i>0) nav.addView(new View(this),new LinearLayout.LayoutParams(dp(12),1));
-            nav.addView(b,new LinearLayout.LayoutParams(0,-2,1));
+        if(page==PAGE_SETTINGS){settings();settingsFooter();}
+        else {
+            if(page==PAGE_SHORTCUTS)home();else applications();
+            LinearLayout nav=horizontal();
+            String[] names={"⌂  Ярлыки","▦  Приложения"};
+            int[] pages={PAGE_SHORTCUTS,PAGE_APPS};
+            for(int i=0;i<pages.length;i++){
+                final int next=pages[i];boolean selected=page==next;
+                TextView b=text(names[i],14,selected?selectedText():muted(),true);b.setGravity(Gravity.CENTER);
+                b.setBackground(glass(selected,25));b.setSelected(selected);
+                b.setMinHeight(dp(49));b.setFocusable(true);pressMotion(b);b.setOnClickListener(v->navigate(next));
+                if(i>0)nav.addView(new View(this),new LinearLayout.LayoutParams(dp(12),1));
+                nav.addView(b,new LinearLayout.LayoutParams(0,-2,1));
+            }
+            LinearLayout.LayoutParams np=new LinearLayout.LayoutParams(-1,-2);np.setMargins(dp(20),0,dp(20),dp(12));root.addView(nav,np);
         }
-        LinearLayout.LayoutParams np=new LinearLayout.LayoutParams(-1,-2);np.setMargins(dp(20),0,dp(20),dp(12));root.addView(nav,np);
         setContentView(root);
         if(pageChanged){enterMotion(scroll,8,220);enterMotion(header,4,190);}
         final LinearLayout attachedRoot=root;
@@ -277,6 +310,9 @@ public final class MainActivity extends Activity {
             }
             attachedRoot.requestApplyInsets();
         });
+    }
+    private void applications(){
+        heading(body,"SCM","Приложения");
     }
     private void home(){
         heading(body,"SCM","Быстрые ярлыки");
@@ -440,7 +476,7 @@ public final class MainActivity extends Activity {
         boolean before=MonitorAccess.present(this);
         MonitorAccess.placement(this,null,msg->{
             monitorSyncing=false;
-            if(!isDestroyed()&&page==0&&before!=MonitorAccess.present(this))render();
+            if(!isDestroyed()&&page==PAGE_SHORTCUTS&&before!=MonitorAccess.present(this))render();
         });
     }
     private void requestMonitorPermission(boolean addTile){
@@ -457,7 +493,7 @@ public final class MainActivity extends Activity {
     }
     private void syncTile(){
         if(!RateController.ready()||RateController.busy()||isDestroyed())return;
-        RateController.syncTile(this,msg->{if(!isDestroyed()){if(!msg.isEmpty())toast(msg);if(page==0)render();}});
+        RateController.syncTile(this,msg->{if(!isDestroyed()){if(!msg.isEmpty())toast(msg);if(page==PAGE_SHORTCUTS)render();}});
     }
     private void settings(){
         heading(body,"Настройки","Внешний вид и приложение");

@@ -143,3 +143,5 @@ jobs:
 # Release: system settings explorer, device menus and reversible supported edits
 
 # Release: human-friendly system switches with verified state and no raw numeric editors
+
+# Release: selectable battery charge percentage in monitoring overlay

@@ -183,11 +183,17 @@ public final class MonitorOverlay extends Service {
         StringBuilder out=new StringBuilder();
         if(MonitorOptions.has(mask,MonitorOptions.CPU_TEMP))metric(out,"CPU",cpu+" °C");
         Intent battery=null;
-        if((mask&(MonitorOptions.BAT_TEMP|MonitorOptions.POWER))!=0)
+        if((mask&(MonitorOptions.BAT_TEMP|MonitorOptions.POWER|MonitorOptions.BAT_LEVEL))!=0)
             battery=registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
         if(MonitorOptions.has(mask,MonitorOptions.BAT_TEMP)){
             int t=battery==null?Integer.MIN_VALUE:battery.getIntExtra(BatteryManager.EXTRA_TEMPERATURE,Integer.MIN_VALUE);
             metric(out,"АКБ",t==Integer.MIN_VALUE?"— °C":String.format(java.util.Locale.ROOT,"%.1f °C",t/10.0));
+        }
+        if(MonitorOptions.has(mask,MonitorOptions.BAT_LEVEL)){
+            int level=battery==null?-1:battery.getIntExtra(BatteryManager.EXTRA_LEVEL,-1);
+            int scale=battery==null?-1:battery.getIntExtra(BatteryManager.EXTRA_SCALE,-1);
+            int percent=MonitorOptions.batteryPercent(level,scale);
+            metric(out,"АКБ",percent<0?"— %":percent+" %");
         }
         if(MonitorOptions.has(mask,MonitorOptions.CPU_LOAD))metric(out,"CPU",load+" %");
         if(MonitorOptions.has(mask,MonitorOptions.GPU_LOAD))metric(out,"GPU",gpu+" %");

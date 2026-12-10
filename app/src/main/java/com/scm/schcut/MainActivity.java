@@ -48,6 +48,7 @@ public final class MainActivity extends Activity {
     private File downloaded;
     private LinearLayout root, header, body;
     private WaveBackground waves;
+    private int insetLeft,insetTop,insetRight,insetBottom;
     private ListView appsList;
     private java.util.List<AppAccess.Entry> apps=java.util.Collections.emptyList();
     private boolean appsLoading, appActionBusy;
@@ -226,6 +227,9 @@ public final class MainActivity extends Activity {
         gap(header,22);
     }
     private void configureWindow(){
+        WindowManager.LayoutParams attributes=getWindow().getAttributes();
+        attributes.layoutInDisplayCutoutMode=WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        getWindow().setAttributes(attributes);
         if(Build.VERSION.SDK_INT>=30){
             getWindow().setDecorFitsSystemWindows(false);
         }else{
@@ -234,14 +238,26 @@ public final class MainActivity extends Activity {
             getWindow().getDecorView().setSystemUiVisibility(flags);
         }
     }
-    private void applySafeInsets(View v,WindowInsets insets){
+    private void applySafeInsets(WindowInsets insets,LinearLayout title,LinearLayout footer){
         if(Build.VERSION.SDK_INT>=30){
             android.graphics.Insets safe=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
-            v.setPadding(safe.left,safe.top,safe.right,safe.bottom);
+            insetLeft=safe.left;insetTop=safe.top;insetRight=safe.right;insetBottom=safe.bottom;
         }else{
-            v.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),
-                insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());
+            insetLeft=insets.getSystemWindowInsetLeft();insetTop=insets.getSystemWindowInsetTop();
+            insetRight=insets.getSystemWindowInsetRight();insetBottom=insets.getSystemWindowInsetBottom();
+            android.view.DisplayCutout cutout=insets.getDisplayCutout();
+            if(cutout!=null){
+                insetLeft=Math.max(insetLeft,cutout.getSafeInsetLeft());
+                insetTop=Math.max(insetTop,cutout.getSafeInsetTop());
+                insetRight=Math.max(insetRight,cutout.getSafeInsetRight());
+                insetBottom=Math.max(insetBottom,cutout.getSafeInsetBottom());
+            }
         }
+        applyOverlayPadding(title,footer);
+    }
+    private void applyOverlayPadding(LinearLayout title,LinearLayout footer){
+        title.setPadding(dp(20)+insetLeft,dp(23)+insetTop,dp(20)+insetRight,0);
+        footer.setPadding(dp(20)+insetLeft,0,dp(20)+insetRight,dp(12)+insetBottom);
     }
     private void render(){
         if(isFinishing()||isDestroyed()) return;
@@ -255,19 +271,22 @@ public final class MainActivity extends Activity {
         getWindow().setStatusBarColor(Color.TRANSPARENT);getWindow().setNavigationBarColor(Color.TRANSPARENT);
         if(Build.VERSION.SDK_INT>=29){getWindow().setStatusBarContrastEnforced(false);getWindow().setNavigationBarContrastEnforced(false);}
 
-        root.setClipToPadding(true);
-        root.setClipChildren(true);
+        // The entire window is the scroll viewport. Only interactive overlays receive safe insets.
+        root.setClipToPadding(false);
+        root.setClipChildren(false);
+        header=vertical();
+        header.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            dark?new int[]{0x50181420,0x90181420,0x00181420}:new int[]{0x50FAF8FC,0xA0FAF8FC,0x00FAF8FC}));
+        final LinearLayout overlayHeader=header;
+        final LinearLayout overlayFooter=vertical();
+        overlayFooter.setBackground(null);
+        overlayFooter.setClipChildren(false);
+        overlayFooter.setClipToPadding(false);
+        applyOverlayPadding(overlayHeader,overlayFooter);
         root.setOnApplyWindowInsetsListener((v,insets)->{
-            applySafeInsets(v,insets);
+            applySafeInsets(insets,overlayHeader,overlayFooter);
             return insets;
         });
-        // A fixed translucent title overlays the scroll viewport instead of clipping it.
-        // System bar insets remain on root, independently of the elastic scroll.
-        header=vertical();
-        header.setPadding(dp(20),dp(23),dp(20),0);
-        header.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            dark?new int[]{0xB3181420,0x96181420,0x00181420}:new int[]{0xCCFAF8FC,0xAAFAF8FC,0x00FAF8FC}));
-        final LinearLayout overlayHeader=header;
         final android.view.ViewGroup scroll;
         body=vertical();body.setPadding(dp(20),0,dp(20),dp(20));
         if(page==PAGE_APPS){
@@ -283,23 +302,29 @@ public final class MainActivity extends Activity {
         scroll.setClipToPadding(false);scroll.setClipChildren(true);
         FrameLayout stage=new FrameLayout(this){
             @Override protected void onMeasure(int widthSpec,int heightSpec){
-                // Reserve the title's actual measured height before laying out scrolling content,
-                // including larger accessibility font sizes; allow drawing into this padding.
-                overlayHeader.measure(View.MeasureSpec.makeMeasureSpec(View.MeasureSpec.getSize(widthSpec),View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
+                // Reserve the measured overlays at the scroll endpoints, without clipping moving
+                // content under the status bar or the floating bottom capsules.
+                int exactWidth=View.MeasureSpec.makeMeasureSpec(View.MeasureSpec.getSize(widthSpec),View.MeasureSpec.EXACTLY);
+                int freeHeight=View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED);
+                overlayHeader.measure(exactWidth,freeHeight);
+                overlayFooter.measure(exactWidth,freeHeight);
                 int top=overlayHeader.getMeasuredHeight();
                 int horizontal=scroll instanceof ListView?dp(20):0;
-                int bottom=scroll instanceof ListView?dp(8):0;
-                if(scroll.getPaddingTop()!=top||scroll.getPaddingLeft()!=horizontal)
-                    scroll.setPadding(horizontal,top,horizontal,bottom);
+                int left=horizontal+insetLeft,right=horizontal+insetRight;
+                int bottom=overlayFooter.getMeasuredHeight()+(scroll instanceof ListView?dp(8):0);
+                if(scroll.getPaddingTop()!=top||scroll.getPaddingBottom()!=bottom||
+                    scroll.getPaddingLeft()!=left||scroll.getPaddingRight()!=right)
+                    scroll.setPadding(left,top,right,bottom);
                 super.onMeasure(widthSpec,heightSpec);
             }
         };
-        stage.setClipChildren(true);
+        stage.setClipChildren(false);
+        stage.setClipToPadding(false);
         stage.addView(scroll,new FrameLayout.LayoutParams(-1,-1));
         stage.addView(overlayHeader,new FrameLayout.LayoutParams(-1,-2,Gravity.TOP));
+        stage.addView(overlayFooter,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
         root.addView(stage,new LinearLayout.LayoutParams(-1,0,1));
-        if(page==PAGE_SETTINGS){settings();settingsFooter();}
+        if(page==PAGE_SETTINGS){settings();settingsFooter(overlayFooter);}
         else {
             if(page==PAGE_SHORTCUTS)home();else applications();
             LinearLayout nav=horizontal();
@@ -313,7 +338,8 @@ public final class MainActivity extends Activity {
                 if(i>0)nav.addView(new View(this),new LinearLayout.LayoutParams(dp(12),1));
                 nav.addView(b,new LinearLayout.LayoutParams(0,-2,1));
             }
-            LinearLayout.LayoutParams np=new LinearLayout.LayoutParams(-1,-2);np.setMargins(dp(20),0,dp(20),dp(12));root.addView(nav,np);
+            nav.setBackground(null);
+            overlayFooter.addView(nav,new LinearLayout.LayoutParams(-1,-2));
         }
         setContentView(root);
         if(pageChanged){enterMotion(scroll,8,220);enterMotion(header,4,190);}
@@ -322,7 +348,7 @@ public final class MainActivity extends Activity {
         attachedRoot.post(()->{
             if(isDestroyed()||isFinishing()||root!=attachedRoot||!attachedRoot.isAttachedToWindow())return;
             WindowInsets initial=attachedRoot.getRootWindowInsets();
-            if(initial!=null)applySafeInsets(attachedRoot,initial);
+            if(initial!=null)applySafeInsets(initial,overlayHeader,overlayFooter);
             if(Build.VERSION.SDK_INT>=30){
                 WindowInsetsController controller=attachedRoot.getWindowInsetsController();
                 if(controller!=null){
@@ -668,10 +694,10 @@ public final class MainActivity extends Activity {
         });
         row.addView(showSystem);appsSettings.addView(row);
     }
-    private void settingsFooter(){
+    private void settingsFooter(LinearLayout parent){
         LinearLayout foot=vertical();
         foot.addView(button("О программе   •   "+BuildConfig.VERSION_NAME+"   ›",false,this::showAboutDialog),new LinearLayout.LayoutParams(-1,-2));
-        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(dp(20),dp(6),dp(20),dp(12));root.addView(foot,lp);
+        parent.addView(foot,new LinearLayout.LayoutParams(-1,-2));
     }
     private void addUpdateCapsule(LinearLayout parent){
         gap(parent,12);

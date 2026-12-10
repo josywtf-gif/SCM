@@ -125,3 +125,5 @@ jobs:
 # Release: shortcuts and applications navigation with top-right settings
 
 # Release: reversible package controls and separated disabled applications
+
+# Release: full-window scrolling beneath transparent system bars and floating navigation

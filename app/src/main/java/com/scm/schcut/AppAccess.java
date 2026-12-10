@@ -57,7 +57,7 @@ final class AppAccess {
                 }
                 Collator collator=Collator.getInstance();
                 result.sort((a,b)->{
-                    if(a.inactive()!=b.inactive())return a.inactive()?1:-1;
+                    if(a.inactive()!=b.inactive())return a.inactive()?-1:1;
                     int order=collator.compare(a.label,b.label);
                     return order!=0?order:a.pkg.compareTo(b.pkg);
                 });

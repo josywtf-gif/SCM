@@ -53,7 +53,7 @@ public final class MainActivity extends Activity {
     private String appsQuery="";
     private java.util.List<AppAccess.Entry> apps=java.util.Collections.emptyList();
     private java.util.List<AppAccess.Entry> visibleApps=java.util.Collections.emptyList();
-    private int disabledAppsStart=-1;
+    private int inactiveAppsCount=0;
     private boolean appsLoading, appActionBusy;
     private String appsError;
     private int appsGeneration, appsPosition, appsOffset;
@@ -417,11 +417,11 @@ public final class MainActivity extends Activity {
     }
     private void filterApps(){
         java.util.ArrayList<AppAccess.Entry> filtered=new java.util.ArrayList<>();
-        disabledAppsStart=-1;
+        inactiveAppsCount=0;
         String query=AppSearch.normalize(appsQuery);
         for(AppAccess.Entry app:apps){
             if(!AppSearch.matchesNormalized(query,app.label,app.pkg))continue;
-            if(app.inactive()&&disabledAppsStart<0)disabledAppsStart=filtered.size();
+            if(app.inactive())inactiveAppsCount++;
             filtered.add(app);
         }
         visibleApps=filtered;
@@ -495,10 +495,12 @@ public final class MainActivity extends Activity {
         });
     }
     private final class AppsAdapter extends BaseAdapter {
-        @Override public int getCount(){return Math.max(1,visibleApps.size()+(disabledAppsStart>=0?1:0));}
+        private boolean hasInactive(){return inactiveAppsCount>0;}
+        private boolean hasActiveHeader(){return hasInactive()&&inactiveAppsCount<visibleApps.size();}
+        @Override public int getCount(){return Math.max(1,visibleApps.size()+(hasInactive()?1:0)+(hasActiveHeader()?1:0));}
         @Override public Object getItem(int i){
-            if(visibleApps.isEmpty()||i==disabledAppsStart)return null;
-            int index=disabledAppsStart>=0&&i>disabledAppsStart?i-1:i;
+            if(visibleApps.isEmpty()||hasInactive()&&i==0||hasActiveHeader()&&i==inactiveAppsCount+1)return null;
+            int index=i-(hasInactive()?1:0)-(hasActiveHeader()&&i>inactiveAppsCount+1?1:0);
             return index>=0&&index<visibleApps.size()?visibleApps.get(index):null;
         }
         @Override public long getItemId(int i){return i;}
@@ -508,11 +510,13 @@ public final class MainActivity extends Activity {
             LinearLayout outer=vertical();outer.setPadding(0,0,0,dp(10));
             Object item=getItem(i);
             if(item==null&&!visibleApps.isEmpty()){
-                View line=new View(MainActivity.this);line.setBackgroundColor(color(dark?"#44BFB7C8":"#44746B80"));
-                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(1));lp.setMargins(0,dp(14),0,dp(14));outer.addView(line,lp);
-                boolean hasFrozen=false;
-                for(int j=disabledAppsStart;j<visibleApps.size();j++)if(visibleApps.get(j).frozen){hasFrozen=true;break;}
-                outer.addView(text((hasFrozen?"Отключённые и замороженные":"Отключённые")+"  •  "+(visibleApps.size()-disabledAppsStart),16,muted(),true));
+                if(i==0){
+                    outer.addView(text("Отключённые и замороженные  •  "+inactiveAppsCount,16,muted(),true));
+                }else{
+                    View line=new View(MainActivity.this);line.setBackgroundColor(color(dark?"#44BFB7C8":"#44746B80"));
+                    LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(1));lp.setMargins(0,dp(14),0,dp(14));outer.addView(line,lp);
+                    outer.addView(text("Остальные приложения  •  "+(visibleApps.size()-inactiveAppsCount),16,muted(),true));
+                }
                 gap(outer,8);return outer;
             }
             LinearLayout row=horizontal();row.setBackground(glass(false,23));pad(row,13);

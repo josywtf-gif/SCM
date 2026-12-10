@@ -38,7 +38,7 @@ public final class MainActivity extends Activity {
     private SharedPreferences prefs;
     private boolean dark, updateBusy, promptInFlight, shizukuAsked, installAsked, permissionDialog, externalPermission, resumed, tileChanging;
     private boolean monitorChanging, monitorSyncing, monitorPermissionPending, monitorPermissionOnly;
-    private static final int PAGE_SHORTCUTS=0, PAGE_SETTINGS=1, PAGE_APPS=2;
+    private static final int PAGE_SHORTCUTS=0, PAGE_SETTINGS=1, PAGE_APPS=2, PAGE_SYSTEM=3;
     private int page=PAGE_SHORTCUTS, settingsReturnPage=PAGE_SHORTCUTS, percent=-1, renderedPage=-1;
     private UpdatePhase displayedUpdatePhase;
     private android.app.Dialog aboutDialog;
@@ -50,6 +50,8 @@ public final class MainActivity extends Activity {
     private WaveBackground waves;
     private int insetLeft,insetTop,insetRight,insetBottom,keyboardBottom;
     private AppsListView appsList;
+    private ListView systemList;
+    private SystemPanel systemPanel;
     private String appsQuery="";
     private java.util.List<AppAccess.Entry> apps=java.util.Collections.emptyList();
     private java.util.List<AppAccess.Entry> visibleApps=java.util.Collections.emptyList();
@@ -92,8 +94,9 @@ public final class MainActivity extends Activity {
         super.onCreate(b);
         configureWindow();
         if(b!=null){
-            page=Math.max(PAGE_SHORTCUTS,Math.min(PAGE_APPS,b.getInt("page",PAGE_SHORTCUTS)));
-            settingsReturnPage=b.getInt("settingsReturnPage",PAGE_SHORTCUTS)==PAGE_APPS?PAGE_APPS:PAGE_SHORTCUTS;
+            page=Math.max(PAGE_SHORTCUTS,Math.min(PAGE_SYSTEM,b.getInt("page",PAGE_SHORTCUTS)));
+            int previous=b.getInt("settingsReturnPage",PAGE_SHORTCUTS);
+            settingsReturnPage=previous==PAGE_APPS||previous==PAGE_SYSTEM?previous:PAGE_SHORTCUTS;
             appsQuery=b.getString("appsQuery","");
             appsPosition=Math.max(0,b.getInt("appsPosition",0));
             appsOffset=b.getInt("appsOffset",0);
@@ -101,6 +104,7 @@ public final class MainActivity extends Activity {
             monitorPermissionOnly=b.getBoolean("monitorPermissionOnly",false);
         }
         if(getIntent().getBooleanExtra("monitor_permission",false)){monitorPermissionOnly=true;getIntent().removeExtra("monitor_permission");}
+        systemPanel=new SystemPanel(this,b);
         render();
         Shizuku.addRequestPermissionResultListener(permissionListener);
         Shizuku.addBinderDeadListener(binderDead);
@@ -130,10 +134,11 @@ public final class MainActivity extends Activity {
     @Override public void onBackPressed() {
         if(aboutDialog!=null&&aboutDialog.isShowing())aboutDialog.dismiss();
         else if(page==PAGE_SETTINGS) navigate(settingsReturnPage);
+        else if(page==PAGE_SYSTEM){if(!systemPanel.back())navigate(PAGE_SHORTCUTS);}
         else if(page==PAGE_APPS) navigate(PAGE_SHORTCUTS);
         else super.onBackPressed();
     }
-    @Override protected void onSaveInstanceState(Bundle out) { rememberAppsPosition();out.putString("appsQuery",appsQuery);out.putInt("appsPosition",appsPosition);out.putInt("appsOffset",appsOffset);out.putInt("page",page);out.putInt("settingsReturnPage",settingsReturnPage);out.putBoolean("monitorPending",monitorPermissionPending);out.putBoolean("monitorPermissionOnly",monitorPermissionOnly);super.onSaveInstanceState(out); }
+    @Override protected void onSaveInstanceState(Bundle out) { rememberAppsPosition();out.putString("appsQuery",appsQuery);out.putInt("appsPosition",appsPosition);out.putInt("appsOffset",appsOffset);out.putInt("page",page);systemPanel.save(out);out.putInt("settingsReturnPage",settingsReturnPage);out.putBoolean("monitorPending",monitorPermissionPending);out.putBoolean("monitorPermissionOnly",monitorPermissionOnly);super.onSaveInstanceState(out); }
     @Override protected void onNewIntent(Intent intent){
         super.onNewIntent(intent);setIntent(intent);
         if(intent.getBooleanExtra("monitor_permission",false)){
@@ -149,13 +154,13 @@ public final class MainActivity extends Activity {
         updates.shutdown();
         super.onDestroy();
     }
-    private int dp(float d){return (int)(d*getResources().getDisplayMetrics().density+.5f);}
+    int dp(float d){return (int)(d*getResources().getDisplayMetrics().density+.5f);}
     private int color(String s){return Color.parseColor(s);}
     private int bg(){return color(dark?"#17141D":"#FAF8FC");}
     private int surface(){return color(dark?"#773B3048":"#80FFFFFF");}
-    private int fg(){return color(dark?"#F8F1FA":"#241D2C");}
-    private int muted(){return color(dark?"#C4B9CA":"#51485D");}
-    private int accent(){return color(dark?"#F5AAD0":"#73305D");}
+    int fg(){return color(dark?"#F8F1FA":"#241D2C");}
+    int muted(){return color(dark?"#C4B9CA":"#51485D");}
+    int accent(){return color(dark?"#F5AAD0":"#73305D");}
     private int selectedText(){return color(dark?"#FFFFFF":"#311E40");}
     private GradientDrawable rounded(int fill,float radius){
         GradientDrawable d=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{fill,fill});
@@ -167,7 +172,7 @@ public final class MainActivity extends Activity {
         d.setCornerRadius(dp(radius));
         if(radius>0)d.setStroke(dp(1),color(dark?"#35E9CDFF":"#88FFFFFF"));return d;
     }
-    private GradientDrawable glass(boolean selected,int radius){
+    GradientDrawable glass(boolean selected,int radius){
         if(selected)return gradient(dark?"#A9C45A9B":"#D9E5A8D0",dark?"#A77B54C0":"#D9C2A9EB",radius);
         return gradient(dark?"#745E4C6B":"#A6FFFFFF",dark?"#55372E43":"#78E6DDF1",radius);
     }
@@ -181,19 +186,19 @@ public final class MainActivity extends Activity {
         for(int i=0;i<alpha.length;i++)colors[i]=(alpha[i]<<24)|rgb;
         return new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,colors);
     }
-    private GradientDrawable controlGlass(boolean selected,int radius){
+    GradientDrawable controlGlass(boolean selected,int radius){
         if(selected)return gradient(dark?"#E8AC548D":"#F1E5A8D0",dark?"#E86A49A6":"#F1C2A9EB",radius);
         return gradient(dark?"#E33F3349":"#F3FFFFFF",dark?"#E32C2436":"#EDE6DDF1",radius);
     }
-    private LinearLayout vertical(){LinearLayout v=new LinearLayout(this);v.setOrientation(LinearLayout.VERTICAL);return v;}
-    private LinearLayout horizontal(){LinearLayout v=new LinearLayout(this);v.setOrientation(LinearLayout.HORIZONTAL);v.setGravity(Gravity.CENTER_VERTICAL);return v;}
-    private TextView text(String value,int sp,int c,boolean bold){
+    LinearLayout vertical(){LinearLayout v=new LinearLayout(this);v.setOrientation(LinearLayout.VERTICAL);return v;}
+    LinearLayout horizontal(){LinearLayout v=new LinearLayout(this);v.setOrientation(LinearLayout.HORIZONTAL);v.setGravity(Gravity.CENTER_VERTICAL);return v;}
+    TextView text(String value,int sp,int c,boolean bold){
         TextView t=new TextView(this);t.setText(value);t.setTextSize(sp);t.setTextColor(c);
         t.setFontFeatureSettings("kern");
         if(bold)t.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
         return t;
     }
-    private void pressMotion(View v){
+    void pressMotion(View v){
         StateListAnimator states=new StateListAnimator();
         for(int i=0;i<2;i++){
             float scale=i==0?.97f:1f;
@@ -208,25 +213,25 @@ public final class MainActivity extends Activity {
         v.setAlpha(0f);v.setTranslationY(dp(offset));
         v.animate().alpha(1f).translationY(0f).setDuration(duration).setInterpolator(new DecelerateInterpolator(1.6f)).start();
     }
-    private void pad(View v,int p){v.setPadding(dp(p),dp(p),dp(p),dp(p));}
-    private void gap(LinearLayout parent,int h){View v=new View(this);parent.addView(v,new LinearLayout.LayoutParams(1,dp(h)));}
+    void pad(View v,int p){v.setPadding(dp(p),dp(p),dp(p),dp(p));}
+    void gap(LinearLayout parent,int h){View v=new View(this);parent.addView(v,new LinearLayout.LayoutParams(1,dp(h)));}
     private LinearLayout card(LinearLayout parent){
         LinearLayout c=vertical();c.setBackground(glass(false,27));pad(c,19);
         parent.addView(c,new LinearLayout.LayoutParams(-1,-2));gap(parent,14);return c;
     }
-    private TextView button(String title,boolean primary,Runnable action){
+    TextView button(String title,boolean primary,Runnable action){
         TextView b=text(title,15,primary?selectedText():fg(),true);
         b.setGravity(Gravity.CENTER);b.setMinHeight(dp(50));pad(b,12);
         b.setBackground(glass(primary,25));
         b.setClickable(true);b.setFocusable(true);pressMotion(b);b.setOnClickListener(v->action.run());return b;
     }
-    private void addButton(LinearLayout parent,String title,boolean primary,Runnable action){
+    void addButton(LinearLayout parent,String title,boolean primary,Runnable action){
         gap(parent,12);parent.addView(button(title,primary,action),new LinearLayout.LayoutParams(-1,-2));
     }
     private void navigate(int next){
         if(page==next)return;
         if(next==PAGE_SETTINGS)settingsReturnPage=page;
-        if(page==PAGE_APPS){
+        if(page==PAGE_APPS||page==PAGE_SYSTEM){
             View focused=getCurrentFocus();
             if(focused instanceof EditText){
                 android.view.inputmethod.InputMethodManager ime=getSystemService(android.view.inputmethod.InputMethodManager.class);
@@ -253,7 +258,7 @@ public final class MainActivity extends Activity {
         }
         header.addView(row,new LinearLayout.LayoutParams(-1,-2));gap(header,5);
         if(!subtitle.isEmpty())header.addView(text(subtitle,15,muted(),false));
-        gap(header,page==PAGE_APPS?12:22);
+        gap(header,page==PAGE_APPS||page==PAGE_SYSTEM?12:22);
     }
     private void configureWindow(){
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
@@ -295,7 +300,7 @@ public final class MainActivity extends Activity {
         if(isFinishing()||isDestroyed()) return;
         final boolean pageChanged=renderedPage!=page;
         rememberAppsPosition();
-        appsList=null;
+        appsList=null;systemList=null;systemPanel.detach();
         renderedPage=page;
         if(root!=null) root.setBackground(null);
         root=vertical();if(waves==null) waves=new WaveBackground(dark,getResources().getDisplayMetrics().density);
@@ -306,7 +311,7 @@ public final class MainActivity extends Activity {
         // The entire window is the scroll viewport. Only interactive overlays receive safe insets.
         root.setClipToPadding(false);
         root.setClipChildren(false);
-        if(page==PAGE_APPS)root.setFocusableInTouchMode(true);
+        if(page==PAGE_APPS||page==PAGE_SYSTEM)root.setFocusableInTouchMode(true);
         header=vertical();
         header.setBackground(overlayShade(true));
         final LinearLayout overlayHeader=header;
@@ -328,6 +333,10 @@ public final class MainActivity extends Activity {
             appsList.setSelector(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
             appsList.setVerticalScrollBarEnabled(false);
             scroll=appsList;
+        }else if(page==PAGE_SYSTEM){
+            systemList=new ListView(this);systemList.setDivider(null);systemList.setCacheColorHint(Color.TRANSPARENT);
+            systemList.setSelector(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));systemList.setVerticalScrollBarEnabled(false);
+            scroll=systemList;
         }else{
             ScrollView content=new ElasticScrollView(this);content.addView(body);scroll=content;
         }
@@ -358,25 +367,27 @@ public final class MainActivity extends Activity {
         root.addView(stage,new LinearLayout.LayoutParams(-1,0,1));
         if(page==PAGE_SETTINGS){settings();settingsFooter(overlayFooter);}
         else {
-            if(page==PAGE_SHORTCUTS)home();else applications();
+            if(page==PAGE_SHORTCUTS)home();else if(page==PAGE_APPS)applications();
+            else {heading(body,"SCM","Системные настройки");systemPanel.attach(header,systemList);}
             LinearLayout nav=horizontal();
-            String[] names={"⌂  Ярлыки","▦  Приложения"};
-            int[] pages={PAGE_SHORTCUTS,PAGE_APPS};
+            String[] names={"Ярлыки","Приложения","Система"};
+            int[] pages={PAGE_SHORTCUTS,PAGE_APPS,PAGE_SYSTEM};
             for(int i=0;i<pages.length;i++){
                 final int next=pages[i];boolean selected=page==next;
-                TextView b=text(names[i],14,selected?selectedText():muted(),true);b.setGravity(Gravity.CENTER);
+                TextView b=text(names[i],13,selected?selectedText():muted(),true);b.setGravity(Gravity.CENTER);b.setSingleLine(true);b.setAutoSizeTextTypeUniformWithConfiguration(10,13,1,android.util.TypedValue.COMPLEX_UNIT_SP);
                 b.setBackground(controlGlass(selected,25));b.setSelected(selected);
                 b.setMinHeight(dp(49));b.setFocusable(true);pressMotion(b);b.setOnClickListener(v->navigate(next));
-                if(i>0)nav.addView(new View(this),new LinearLayout.LayoutParams(dp(12),1));
+                if(i>0)nav.addView(new View(this),new LinearLayout.LayoutParams(dp(6),1));
                 nav.addView(b,new LinearLayout.LayoutParams(0,-2,1));
             }
             nav.setBackground(null);
             overlayFooter.addView(nav,new LinearLayout.LayoutParams(-1,-2));
         }
         setContentView(root);
-        if(page==PAGE_APPS)root.requestFocus();
+        if(page==PAGE_APPS||page==PAGE_SYSTEM)root.requestFocus();
         if(pageChanged){enterMotion(scroll,8,220);enterMotion(header,4,190);}
         if(pageChanged&&page==PAGE_APPS)refreshApps();
+        if(page==PAGE_SYSTEM)systemPanel.refreshIfNeeded();
         final LinearLayout attachedRoot=root;
         attachedRoot.post(()->{
             if(isDestroyed()||isFinishing()||root!=attachedRoot||!attachedRoot.isAttachedToWindow())return;
@@ -729,13 +740,13 @@ public final class MainActivity extends Activity {
         }
         showGlassDialog(dialog,panel);
     }
-    private LinearLayout glassDialogPanel(){
+    LinearLayout glassDialogPanel(){
         LinearLayout panel=vertical();
         panel.setPadding(dp(18),dp(20),dp(18),dp(16));
         panel.setBackground(gradient(dark?"#D02D2538":"#DEFDF8FC",dark?"#C8221B2E":"#DCEAE2F5",27));
         return panel;
     }
-    private void showGlassDialog(android.app.Dialog dialog,LinearLayout panel){
+    void showGlassDialog(android.app.Dialog dialog,LinearLayout panel){
         dialog.setContentView(panel);
         Window window=dialog.getWindow();
         if(window!=null){
@@ -935,7 +946,7 @@ public final class MainActivity extends Activity {
         }
         offerInstallPermission();
     }
-    private void requestShizuku(){
+    void requestShizuku(){
         if(permissionDialog||promptInFlight)return;
         shizukuAsked=true;
         try{
@@ -1025,5 +1036,5 @@ public final class MainActivity extends Activity {
         Window window=dialog.getWindow();if(window!=null)window.setWindowAnimations(R.style.ScmDialogAnimation);
         dialog.show();
     }
-    private void toast(String msg){Toast.makeText(this,msg,Toast.LENGTH_SHORT).show();}
+    void toast(String msg){Toast.makeText(this,msg,Toast.LENGTH_SHORT).show();}
 }

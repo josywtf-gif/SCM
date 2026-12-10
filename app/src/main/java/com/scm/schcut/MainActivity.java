@@ -48,9 +48,12 @@ public final class MainActivity extends Activity {
     private File downloaded;
     private LinearLayout root, header, body;
     private WaveBackground waves;
-    private int insetLeft,insetTop,insetRight,insetBottom;
-    private ListView appsList;
+    private int insetLeft,insetTop,insetRight,insetBottom,keyboardBottom;
+    private AppsListView appsList;
+    private String appsQuery="";
     private java.util.List<AppAccess.Entry> apps=java.util.Collections.emptyList();
+    private java.util.List<AppAccess.Entry> visibleApps=java.util.Collections.emptyList();
+    private int disabledAppsStart=-1;
     private boolean appsLoading, appActionBusy;
     private String appsError;
     private int appsGeneration, appsPosition, appsOffset;
@@ -91,6 +94,9 @@ public final class MainActivity extends Activity {
         if(b!=null){
             page=Math.max(PAGE_SHORTCUTS,Math.min(PAGE_APPS,b.getInt("page",PAGE_SHORTCUTS)));
             settingsReturnPage=b.getInt("settingsReturnPage",PAGE_SHORTCUTS)==PAGE_APPS?PAGE_APPS:PAGE_SHORTCUTS;
+            appsQuery=b.getString("appsQuery","");
+            appsPosition=Math.max(0,b.getInt("appsPosition",0));
+            appsOffset=b.getInt("appsOffset",0);
             monitorPermissionPending=b.getBoolean("monitorPending",false);
             monitorPermissionOnly=b.getBoolean("monitorPermissionOnly",false);
         }
@@ -105,7 +111,7 @@ public final class MainActivity extends Activity {
         resumed=true;
         if(waves!=null) waves.setRunning(true);
         externalPermission=false;
-        if(root!=null) render();
+        if(root!=null&&page!=PAGE_APPS) render();
         if(page==PAGE_APPS&&!appsLoading)refreshApps();
         root.post(()->{if(resumed){
             maybePromptPermissions();syncTile();syncMonitor();
@@ -127,7 +133,7 @@ public final class MainActivity extends Activity {
         else if(page==PAGE_APPS) navigate(PAGE_SHORTCUTS);
         else super.onBackPressed();
     }
-    @Override protected void onSaveInstanceState(Bundle out) { out.putInt("page",page);out.putInt("settingsReturnPage",settingsReturnPage);out.putBoolean("monitorPending",monitorPermissionPending);out.putBoolean("monitorPermissionOnly",monitorPermissionOnly);super.onSaveInstanceState(out); }
+    @Override protected void onSaveInstanceState(Bundle out) { rememberAppsPosition();out.putString("appsQuery",appsQuery);out.putInt("appsPosition",appsPosition);out.putInt("appsOffset",appsOffset);out.putInt("page",page);out.putInt("settingsReturnPage",settingsReturnPage);out.putBoolean("monitorPending",monitorPermissionPending);out.putBoolean("monitorPermissionOnly",monitorPermissionOnly);super.onSaveInstanceState(out); }
     @Override protected void onNewIntent(Intent intent){
         super.onNewIntent(intent);setIntent(intent);
         if(intent.getBooleanExtra("monitor_permission",false)){
@@ -206,6 +212,14 @@ public final class MainActivity extends Activity {
     private void navigate(int next){
         if(page==next)return;
         if(next==PAGE_SETTINGS)settingsReturnPage=page;
+        if(page==PAGE_APPS){
+            View focused=getCurrentFocus();
+            if(focused instanceof EditText){
+                android.view.inputmethod.InputMethodManager ime=getSystemService(android.view.inputmethod.InputMethodManager.class);
+                if(ime!=null)ime.hideSoftInputFromWindow(focused.getWindowToken(),0);
+                focused.clearFocus();
+            }
+        }
         page=next;render();
     }
     private void heading(LinearLayout parent,String title,String subtitle){
@@ -227,6 +241,7 @@ public final class MainActivity extends Activity {
         gap(header,22);
     }
     private void configureWindow(){
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         WindowManager.LayoutParams attributes=getWindow().getAttributes();
         attributes.layoutInDisplayCutoutMode=WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         getWindow().setAttributes(attributes);
@@ -242,9 +257,11 @@ public final class MainActivity extends Activity {
         if(Build.VERSION.SDK_INT>=30){
             android.graphics.Insets safe=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
             insetLeft=safe.left;insetTop=safe.top;insetRight=safe.right;insetBottom=safe.bottom;
+            keyboardBottom=insets.getInsets(WindowInsets.Type.ime()).bottom;
         }else{
             insetLeft=insets.getSystemWindowInsetLeft();insetTop=insets.getSystemWindowInsetTop();
             insetRight=insets.getSystemWindowInsetRight();insetBottom=insets.getSystemWindowInsetBottom();
+            keyboardBottom=0;
             android.view.DisplayCutout cutout=insets.getDisplayCutout();
             if(cutout!=null){
                 insetLeft=Math.max(insetLeft,cutout.getSafeInsetLeft());
@@ -257,7 +274,7 @@ public final class MainActivity extends Activity {
     }
     private void applyOverlayPadding(LinearLayout title,LinearLayout footer){
         title.setPadding(dp(20)+insetLeft,dp(23)+insetTop,dp(20)+insetRight,0);
-        footer.setPadding(dp(20)+insetLeft,0,dp(20)+insetRight,dp(12)+insetBottom);
+        footer.setPadding(dp(20)+insetLeft,0,dp(20)+insetRight,dp(12)+Math.max(insetBottom,keyboardBottom));
     }
     private void render(){
         if(isFinishing()||isDestroyed()) return;
@@ -274,6 +291,7 @@ public final class MainActivity extends Activity {
         // The entire window is the scroll viewport. Only interactive overlays receive safe insets.
         root.setClipToPadding(false);
         root.setClipChildren(false);
+        if(page==PAGE_APPS)root.setFocusableInTouchMode(true);
         header=vertical();
         header.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
             dark?new int[]{0x50181420,0x90181420,0x00181420}:new int[]{0x50FAF8FC,0xA0FAF8FC,0x00FAF8FC}));
@@ -290,7 +308,7 @@ public final class MainActivity extends Activity {
         final android.view.ViewGroup scroll;
         body=vertical();body.setPadding(dp(20),0,dp(20),dp(20));
         if(page==PAGE_APPS){
-            appsList=new ListView(this);
+            appsList=new AppsListView();
             appsList.setDivider(null);appsList.setDividerHeight(0);
             appsList.setCacheColorHint(Color.TRANSPARENT);
             appsList.setSelector(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
@@ -342,6 +360,7 @@ public final class MainActivity extends Activity {
             overlayFooter.addView(nav,new LinearLayout.LayoutParams(-1,-2));
         }
         setContentView(root);
+        if(page==PAGE_APPS)root.requestFocus();
         if(pageChanged){enterMotion(scroll,8,220);enterMotion(header,4,190);}
         if(pageChanged&&page==PAGE_APPS)refreshApps();
         final LinearLayout attachedRoot=root;
@@ -359,14 +378,44 @@ public final class MainActivity extends Activity {
             attachedRoot.requestApplyInsets();
         });
     }
-    private void rememberAppsPosition(){
-        if(appsList!=null&&appsList.getChildCount()>0){
-            appsPosition=appsList.getFirstVisiblePosition();
-            appsOffset=appsList.getChildAt(0).getTop()-appsList.getPaddingTop();
+    // ListView's selection offset is relative to its measured list padding, not the
+    // raw window origin. Defer restoration until the header/footer have been measured.
+    private final class AppsListView extends ListView {
+        private boolean restorePending;
+        AppsListView(){super(MainActivity.this);}
+        void restorePosition(){restorePending=true;requestLayout();}
+        @Override protected void onMeasure(int widthSpec,int heightSpec){
+            super.onMeasure(widthSpec,heightSpec);
+            if(restorePending&&getAdapter()!=null&&!visibleApps.isEmpty()){
+                setSelectionFromTop(Math.min(appsPosition,getCount()-1),appsOffset);
+            }
         }
+        @Override protected void onLayout(boolean changed,int left,int top,int right,int bottom){
+            super.onLayout(changed,left,top,right,bottom);
+            if(!visibleApps.isEmpty())restorePending=false;
+        }
+    }
+    private void rememberAppsPosition(){
+        if(appsList!=null&&!appsList.restorePending&&!appsList.isLayoutRequested()&&
+            !visibleApps.isEmpty()&&appsList.getChildCount()>0){
+            appsPosition=appsList.getFirstVisiblePosition();
+            appsOffset=appsList.getChildAt(0).getTop()-appsList.getListPaddingTop();
+        }
+    }
+    private void filterApps(){
+        java.util.ArrayList<AppAccess.Entry> filtered=new java.util.ArrayList<>();
+        disabledAppsStart=-1;
+        String query=AppSearch.normalize(appsQuery);
+        for(AppAccess.Entry app:apps){
+            if(!AppSearch.matchesNormalized(query,app.label,app.pkg))continue;
+            if(!app.enabled&&disabledAppsStart<0)disabledAppsStart=filtered.size();
+            filtered.add(app);
+        }
+        visibleApps=filtered;
     }
     private void applications(){
         heading(body,"SCM","Приложения");
+        addAppsSearch();
         appsList.setAdapter(new AppsAdapter());
         appsList.setOnItemClickListener((parent,view,position,id)->{
             Object item=parent.getItemAtPosition(position);
@@ -374,37 +423,70 @@ public final class MainActivity extends Activity {
         });
         restoreAppsPosition();
     }
+    private void addAppsSearch(){
+        LinearLayout search=horizontal();
+        search.setBackground(glass(false,24));
+        search.setPadding(dp(14),0,dp(5),0);
+        TextView icon=text("⌕",24,muted(),false);
+        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        search.addView(icon,new LinearLayout.LayoutParams(dp(28),-2));
+        EditText field=new EditText(this);
+        field.setTextSize(15);field.setTextColor(fg());field.setHintTextColor(muted());
+        field.setHint("Поиск приложений");field.setSingleLine(true);field.setBackground(null);
+        field.setPadding(dp(4),dp(10),dp(4),dp(10));field.setMinHeight(dp(48));
+        field.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        field.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH|android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        field.setText(appsQuery);field.setSelection(field.length());
+        search.addView(field,new LinearLayout.LayoutParams(0,-2,1));
+        TextView clear=text("×",24,muted(),false);clear.setGravity(Gravity.CENTER);
+        clear.setContentDescription("Очистить поиск");clear.setVisibility(appsQuery.isEmpty()?View.INVISIBLE:View.VISIBLE);
+        clear.setFocusable(true);pressMotion(clear);clear.setOnClickListener(v->field.setText(""));
+        search.addView(clear,new LinearLayout.LayoutParams(dp(48),dp(48)));
+        field.addTextChangedListener(new android.text.TextWatcher(){
+            @Override public void beforeTextChanged(CharSequence value,int start,int count,int after){}
+            @Override public void onTextChanged(CharSequence value,int start,int before,int count){
+                appsQuery=value.toString();clear.setVisibility(appsQuery.isEmpty()?View.INVISIBLE:View.VISIBLE);
+                appsPosition=0;appsOffset=0;filterApps();
+                if(appsList!=null&&appsList.getAdapter()!=null){
+                    ((BaseAdapter)appsList.getAdapter()).notifyDataSetChanged();
+                    restoreAppsPosition();
+                }
+            }
+            @Override public void afterTextChanged(android.text.Editable value){}
+        });
+        field.setOnEditorActionListener((view,action,event)->{
+            if(action!=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH)return false;
+            android.view.inputmethod.InputMethodManager ime=getSystemService(android.view.inputmethod.InputMethodManager.class);
+            if(ime!=null)ime.hideSoftInputFromWindow(field.getWindowToken(),0);
+            field.clearFocus();return true;
+        });
+        // Use the existing header's bottom gap as space above the pinned search.
+        header.addView(search,new LinearLayout.LayoutParams(-1,-2));gap(header,12);
+    }
     private void restoreAppsPosition(){
-        if(appsList!=null&&!apps.isEmpty()){
-            ListView list=appsList;
-            list.setSelectionFromTop(Math.min(appsPosition,list.getCount()-1),appsOffset);
-        }
+        if(appsList!=null)appsList.restorePosition();
     }
     private void refreshApps(){
         if(isDestroyed()||isFinishing())return;
         int generation=++appsGeneration;
         boolean showSystem=prefs.getBoolean("showSystemApps",false);
         appsLoading=true;appsError=null;
-        if(appsList!=null)((BaseAdapter)appsList.getAdapter()).notifyDataSetChanged();
+        if(appsList!=null&&visibleApps.isEmpty())((BaseAdapter)appsList.getAdapter()).notifyDataSetChanged();
         AppAccess.load(this,showSystem,(result,error)->{
             if(isDestroyed()||isFinishing()||generation!=appsGeneration)return;
             rememberAppsPosition();appsLoading=false;appsError=error;
-            apps=result;
+            apps=result;filterApps();
             if(appsList!=null){
                 ((BaseAdapter)appsList.getAdapter()).notifyDataSetChanged();restoreAppsPosition();
             }
         });
     }
     private final class AppsAdapter extends BaseAdapter {
-        private int disabledStart(){
-            for(int i=0;i<apps.size();i++)if(!apps.get(i).enabled)return i;
-            return -1;
-        }
-        @Override public int getCount(){return Math.max(1,apps.size()+(disabledStart()>=0?1:0));}
+        @Override public int getCount(){return Math.max(1,visibleApps.size()+(disabledAppsStart>=0?1:0));}
         @Override public Object getItem(int i){
-            int section=disabledStart();
-            if(apps.isEmpty()||i==section)return null;
-            return apps.get(section>=0&&i>section?i-1:i);
+            if(visibleApps.isEmpty()||i==disabledAppsStart)return null;
+            int index=disabledAppsStart>=0&&i>disabledAppsStart?i-1:i;
+            return index>=0&&index<visibleApps.size()?visibleApps.get(index):null;
         }
         @Override public long getItemId(int i){return i;}
         @Override public boolean areAllItemsEnabled(){return false;}
@@ -412,16 +494,16 @@ public final class MainActivity extends Activity {
         @Override public View getView(int i,View recycled,android.view.ViewGroup parent){
             LinearLayout outer=vertical();outer.setPadding(0,0,0,dp(10));
             Object item=getItem(i);
-            if(item==null&&!apps.isEmpty()){
+            if(item==null&&!visibleApps.isEmpty()){
                 View line=new View(MainActivity.this);line.setBackgroundColor(color(dark?"#44BFB7C8":"#44746B80"));
                 LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(1));lp.setMargins(0,dp(14),0,dp(14));outer.addView(line,lp);
-                outer.addView(text("Отключённые  •  "+(apps.size()-disabledStart()),16,muted(),true));
+                outer.addView(text("Отключённые  •  "+(visibleApps.size()-disabledAppsStart),16,muted(),true));
                 gap(outer,8);return outer;
             }
             LinearLayout row=horizontal();row.setBackground(glass(false,23));pad(row,13);
             outer.addView(row,new LinearLayout.LayoutParams(-1,-2));
             if(item==null){
-                TextView empty=text(appsLoading?"Загрузка приложений…":appsError!=null?appsError:"Нет приложений",15,muted(),false);
+                TextView empty=text(appsLoading?"Загрузка приложений…":appsError!=null?appsError:appsQuery.trim().isEmpty()?"Нет приложений":"Ничего не найдено",15,muted(),false);
                 row.addView(empty,new LinearLayout.LayoutParams(-1,-2));return outer;
             }
             AppAccess.Entry app=(AppAccess.Entry)item;
@@ -689,7 +771,7 @@ public final class MainActivity extends Activity {
         showSystem.setTrackTintList(ColorStateList.valueOf(showSystem.isChecked()?accent():muted()));
         showSystem.setOnCheckedChangeListener((b,checked)->{
             prefs.edit().putBoolean("showSystemApps",checked).apply();
-            apps=java.util.Collections.emptyList();appsPosition=0;appsOffset=0;++appsGeneration;appsLoading=false;
+            apps=java.util.Collections.emptyList();filterApps();appsPosition=0;appsOffset=0;++appsGeneration;appsLoading=false;
             showSystem.setTrackTintList(ColorStateList.valueOf(checked?accent():muted()));
         });
         row.addView(showSystem);appsSettings.addView(row);

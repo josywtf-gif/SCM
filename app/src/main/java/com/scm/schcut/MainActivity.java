@@ -40,6 +40,7 @@ public final class MainActivity extends Activity {
     private boolean monitorChanging, monitorSyncing, monitorPermissionPending, monitorPermissionOnly;
     private int page, percent=-1, renderedPage=-1;
     private UpdatePhase displayedUpdatePhase;
+    private android.app.Dialog aboutDialog;
     private enum UpdatePhase { IDLE, CHECKING, AVAILABLE, DOWNLOADING, READY }
     private UpdatePhase updatePhase=UpdatePhase.IDLE;
     private Updater.Release release;
@@ -80,7 +81,7 @@ public final class MainActivity extends Activity {
         if(dark) setTheme(R.style.AppThemeDark);
         super.onCreate(b);
         configureWindow();
-        if(b!=null){page=Math.min(2,b.getInt("page",0));monitorPermissionPending=b.getBoolean("monitorPending",false);monitorPermissionOnly=b.getBoolean("monitorPermissionOnly",false);}
+        if(b!=null){page=Math.max(0,Math.min(1,b.getInt("page",0)));monitorPermissionPending=b.getBoolean("monitorPending",false);monitorPermissionOnly=b.getBoolean("monitorPermissionOnly",false);}
         if(getIntent().getBooleanExtra("monitor_permission",false)){monitorPermissionOnly=true;getIntent().removeExtra("monitor_permission");}
         render();
         Shizuku.addRequestPermissionResultListener(permissionListener);
@@ -108,7 +109,7 @@ public final class MainActivity extends Activity {
         super.onStop();
     }
     @Override public void onBackPressed() {
-        if(page==2){page=1;render();}else super.onBackPressed();
+        if(aboutDialog!=null&&aboutDialog.isShowing())aboutDialog.dismiss();else super.onBackPressed();
     }
     @Override protected void onSaveInstanceState(Bundle out) { out.putInt("page",page);out.putBoolean("monitorPending",monitorPermissionPending);out.putBoolean("monitorPermissionOnly",monitorPermissionOnly);super.onSaveInstanceState(out); }
     @Override protected void onNewIntent(Intent intent){
@@ -119,6 +120,7 @@ public final class MainActivity extends Activity {
         }
     }
     @Override protected void onDestroy() {
+        if(aboutDialog!=null)aboutDialog.dismiss();
         Shizuku.removeRequestPermissionResultListener(permissionListener);
         Shizuku.removeBinderReceivedListener(binderReceived);
         Shizuku.removeBinderDeadListener(binderDead);
@@ -248,8 +250,7 @@ public final class MainActivity extends Activity {
         stage.addView(scroll,new FrameLayout.LayoutParams(-1,-1));
         stage.addView(overlayHeader,new FrameLayout.LayoutParams(-1,-2,Gravity.TOP));
         root.addView(stage,new LinearLayout.LayoutParams(-1,0,1));
-        updateText=null;updateCapsule=null;progress=null;displayedUpdatePhase=null;
-        if(page==0) home();else if(page==1) {settings(); settingsFooter();}else about();
+        if(page==0) home();else {settings(); settingsFooter();}
         LinearLayout nav=horizontal();
         String[] names={"⌂  Главная","⚙  Настройки"};
         for(int i=0;i<2;i++){
@@ -336,9 +337,7 @@ public final class MainActivity extends Activity {
         final int[] selected={MonitorOptions.selected(this)};
         final android.app.Dialog dialog=new android.app.Dialog(this);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        LinearLayout panel=vertical();
-        panel.setPadding(dp(18),dp(20),dp(18),dp(16));
-        panel.setBackground(gradient(dark?"#D02D2538":"#DEFDF8FC",dark?"#C8221B2E":"#DCEAE2F5",27));
+        LinearLayout panel=glassDialogPanel();
         panel.addView(text("Показатели мониторинга",21,fg(),true));
         gap(panel,5);
         panel.addView(text("Выберите данные для плавающего окна",13,muted(),false));
@@ -390,6 +389,15 @@ public final class MainActivity extends Activity {
             items.addView(row,new LinearLayout.LayoutParams(-1,-2));
             if(i+1<MonitorOptions.LABELS.length)gap(items,6);
         }
+        showGlassDialog(dialog,panel);
+    }
+    private LinearLayout glassDialogPanel(){
+        LinearLayout panel=vertical();
+        panel.setPadding(dp(18),dp(20),dp(18),dp(16));
+        panel.setBackground(gradient(dark?"#D02D2538":"#DEFDF8FC",dark?"#C8221B2E":"#DCEAE2F5",27));
+        return panel;
+    }
+    private void showGlassDialog(android.app.Dialog dialog,LinearLayout panel){
         dialog.setContentView(panel);
         Window window=dialog.getWindow();
         if(window!=null){
@@ -463,7 +471,7 @@ public final class MainActivity extends Activity {
     }
     private void settingsFooter(){
         LinearLayout foot=vertical();
-        foot.addView(button("О программе   •   "+BuildConfig.VERSION_NAME+"   ›",false,()->{page=2;render();}),new LinearLayout.LayoutParams(-1,-2));
+        foot.addView(button("О программе   •   "+BuildConfig.VERSION_NAME+"   ›",false,this::showAboutDialog),new LinearLayout.LayoutParams(-1,-2));
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(dp(20),dp(6),dp(20),dp(12));root.addView(foot,lp);
     }
     private void addUpdateCapsule(LinearLayout parent){
@@ -525,18 +533,39 @@ public final class MainActivity extends Activity {
         updateCapsule.setContentDescription(label);
         updateCapsule.setEnabled(updatePhase!=UpdatePhase.CHECKING&&!loading);
     }
-    private void about(){
-        heading(body,"О программе","Информация о SCM");
-        LinearLayout c=card(body);c.setGravity(Gravity.CENTER_HORIZONTAL);
+    private void showAboutDialog(){
+        if(isFinishing()||isDestroyed()||(aboutDialog!=null&&aboutDialog.isShowing()))return;
+        android.app.Dialog dialog=new android.app.Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        aboutDialog=dialog;
+        LinearLayout panel=glassDialogPanel();
+        panel.addView(text("О программе",21,fg(),true));
+        gap(panel,14);
+        ScrollView scroll=new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        LinearLayout c=vertical();c.setGravity(Gravity.CENTER_HORIZONTAL);
+        scroll.addView(c,new ScrollView.LayoutParams(-1,-2));
+        panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         ImageView image=new ImageView(this);image.setImageResource(R.drawable.ic_scm);
-        c.addView(image,new LinearLayout.LayoutParams(dp(108),dp(108)));
-        gap(c,10);c.addView(text("SCM",32,fg(),true));gap(c,7);
-        TextView version=text("Версия "+BuildConfig.VERSION_NAME,15,accent(),true);pad(version,12);version.setBackground(glass(false,20));c.addView(version);
-        gap(c,20);c.addView(text("Создатель: josywtf",17,fg(),true));gap(c,8);
-        c.addView(text("Ярлыки быстрых настроек Android",14,muted(),false));
+        c.addView(image,new LinearLayout.LayoutParams(dp(88),dp(88)));
+        gap(c,8);c.addView(text("SCM",30,fg(),true));gap(c,7);
+        TextView version=text("Версия "+BuildConfig.VERSION_NAME,15,accent(),true);
+        pad(version,10);version.setBackground(glass(false,20));c.addView(version);
+        gap(c,14);c.addView(text("Создатель: josywtf",17,fg(),true));gap(c,6);
+        TextView description=text("Ярлыки быстрых настроек Android",14,muted(),false);
+        description.setGravity(Gravity.CENTER);c.addView(description);
         addUpdateCapsule(c);
         addButton(c,"GitHub",false,()->startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/"+Updater.REPO))));
-        addButton(c,"Назад",false,()->{page=1;render();});
+        gap(panel,14);
+        panel.addView(button("Закрыть",false,dialog::dismiss),new LinearLayout.LayoutParams(-1,-2));
+        dialog.setOnDismissListener(d->{
+            if(aboutDialog==dialog){
+                aboutDialog=null;
+                updateText=null;updateCapsule=null;progress=null;displayedUpdatePhase=null;
+            }
+        });
+        showGlassDialog(dialog,panel);
     }
     private void changeTheme(boolean value){
         if(updateBusy){toast("Сначала завершите загрузку");return;}
@@ -544,7 +573,7 @@ public final class MainActivity extends Activity {
         prefs.edit().putBoolean("dark",value).apply();recreate();
     }
     private void maybePromptPermissions(){
-        if(!resumed||isFinishing()||isDestroyed()||permissionDialog||promptInFlight)return;
+        if(!resumed||isFinishing()||isDestroyed()||permissionDialog||promptInFlight||(aboutDialog!=null&&aboutDialog.isShowing()))return;
         if(!RateController.ready()&&!shizukuAsked){requestShizuku();return;}
         if(monitorPermissionOnly&&RateController.ready()){
             monitorPermissionOnly=false;

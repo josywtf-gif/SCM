@@ -55,7 +55,14 @@ final class RateController {
         if (failure != null) throw failure;
         if (!p.edit().clear().commit()) throw new IllegalStateException("Не удалось сохранить состояние");
     }
-    static void toggle(Context context, Callback callback) {
+    static boolean tilePresent(Context c) { return c.getSharedPreferences("tiles", Context.MODE_PRIVATE).getBoolean("refresh", false); }
+    static void recordTile(Context c, boolean present) {
+        c.getSharedPreferences("tiles", Context.MODE_PRIVATE).edit().putBoolean("refresh", present).apply();
+    }
+    static void toggle(Context context, Callback callback) { execute(context, 0, callback); }
+    static void syncTile(Context context, Callback callback) { execute(context, 1, callback); }
+    static void setTile(Context context, boolean enabled, Callback callback) { execute(context, enabled ? 2 : 3, callback); }
+    private static void execute(Context context, int operation, Callback callback) {
         Context c = context.getApplicationContext();
         if (!ready()) { callback.done("Подключите Shizuku в SCM"); return; }
         if (!BUSY.compareAndSet(false, true)) { callback.done("Действие уже выполняется"); return; }
@@ -64,7 +71,7 @@ final class RateController {
             AtomicReference<IRateService> service = new AtomicReference<>();
             CountDownLatch connected = new CountDownLatch(1);
             Shizuku.UserServiceArgs args = new Shizuku.UserServiceArgs(new ComponentName(c, RateService.class))
-                .processNameSuffix("rate").daemon(false).version(1);
+                .processNameSuffix("rate").daemon(false).version(2);
             ServiceConnection connection = new ServiceConnection() {
                 @Override public void onServiceConnected(ComponentName n, IBinder binder) {
                     service.set(IRateService.Stub.asInterface(binder)); connected.countDown();
@@ -77,7 +84,28 @@ final class RateController {
                 IRateService s = service.get();
                 int user = android.os.Process.myUserHandle().hashCode();
                 SharedPreferences p = prefs(c);
-                if (active(c)) {
+                if (operation != 0) {
+                    boolean present = s.hasTile(user);
+                    if (operation == 1) {
+                        recordTile(c, present);
+                        if (!present && active(c)) restore(s, user, p);
+                        message = "";
+                    } else {
+                        boolean desired = operation == 2;
+                        if (!desired && active(c)) restore(s, user, p);
+                        if (present != desired) {
+                            s.setTile(user, desired);
+                            for (int attempt = 0; attempt < 12; attempt++) {
+                                Thread.sleep(200);
+                                present = s.hasTile(user);
+                                if (present == desired) break;
+                            }
+                        }
+                        recordTile(c, present);
+                        if (present != desired) throw new IllegalStateException("Прошивка не подтвердила изменение шторки");
+                        message = desired ? "Ярлык добавлен" : "Ярлык удалён";
+                    }
+                } else if (active(c)) {
                     restore(s, user, p);
                     message = "Исходный режим восстановлен";
                 } else {
@@ -105,7 +133,7 @@ final class RateController {
             }
             String result = message;
             MAIN.post(() -> {
-                TileService.requestListeningState(c, new ComponentName(c, RefreshTile.class));
+                if (operation == 0 || operation == 2) TileService.requestListeningState(c, new ComponentName(c, RefreshTile.class));
                 callback.done(result);
             });
         });

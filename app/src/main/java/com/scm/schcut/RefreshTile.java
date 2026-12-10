@@ -8,6 +8,13 @@ import android.app.PendingIntent;
 import android.os.Build;
 
 public final class RefreshTile extends TileService {
+    @Override public void onTileAdded() { super.onTileAdded(); RateController.recordTile(this, true); }
+    @Override public void onTileRemoved() {
+        super.onTileRemoved();
+        RateController.recordTile(this, false);
+        if (RateController.active(this) && RateController.ready() && !RateController.busy())
+            RateController.syncTile(this, msg -> {});
+    }
     @Override public void onStartListening() { super.onStartListening(); refresh(); }
     @Override public void onClick() {
         super.onClick();

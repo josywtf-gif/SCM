@@ -2,8 +2,6 @@ package com.scm.schcut;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.app.StatusBarManager;
-import android.content.ComponentName;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -11,7 +9,6 @@ import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.Icon;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -30,7 +27,7 @@ public final class MainActivity extends Activity {
     private static final int SHIZUKU_REQUEST=301;
     private static final String APP_PREFS="scm";
     private SharedPreferences prefs;
-    private boolean dark, updateBusy, promptInFlight;
+    private boolean dark, updateBusy, promptInFlight, shizukuAsked, installAsked, permissionDialog, externalPermission, resumed, tileChanging;
     private int page, percent=-1;
     private String updateStatus="Проверьте наличие новой версии";
     private Updater.Release release;
@@ -45,13 +42,14 @@ public final class MainActivity extends Activity {
         if(!isFinishing() && !isDestroyed()) {
             render();
             if(result!=PackageManager.PERMISSION_GRANTED) toast("Доступ Shizuku не предоставлен");
-            offerInstallPermission();
+            if(RateController.ready()) syncTile();
+            maybePromptPermissions();
         }
     };
     private final Shizuku.OnBinderReceivedListener binderReceived=()->{
         if(isFinishing()||isDestroyed()) return;
         render();
-        maybeInitialShizuku();
+        if(resumed) { if(!RateController.ready()) shizukuAsked=false; maybePromptPermissions(); syncTile(); }
     };
     private final Shizuku.OnBinderDeadListener binderDead=()->{
         promptInFlight=false;
@@ -67,24 +65,23 @@ public final class MainActivity extends Activity {
         Shizuku.addRequestPermissionResultListener(permissionListener);
         Shizuku.addBinderDeadListener(binderDead);
         Shizuku.addBinderReceivedListenerSticky(binderReceived);
-        if(!prefs.getBoolean("welcome_seen",false)) {
-            prefs.edit().putBoolean("welcome_seen",true).apply();
-            root.post(()-> {
-                if(isFinishing()||isDestroyed()) return;
-                new AlertDialog.Builder(this).setTitle("Добро пожаловать в SCM")
-                    .setMessage("Для переключения частоты экрана нужен запущенный Shizuku. Для обновлений из GitHub понадобится разрешение установки APK из SCM. Остальные разрешения не требуются.")
-                    .setPositiveButton("Подключить",(d,w)->{
-                        prefs.edit().putBoolean("initial_shizuku",true).apply();
-                        requestShizuku();
-                    })
-                    .setNegativeButton("Позже",(d,w)->offerInstallPermission()).show();
-            });
-        }
     }
     @Override protected void onResume() {
         super.onResume();
+        resumed=true;
+        externalPermission=false;
         if(root!=null) render();
-        maybeInitialShizuku();
+        root.post(()->{ if(resumed) { maybePromptPermissions(); syncTile(); } });
+    }
+    @Override protected void onPause() { resumed=false; super.onPause(); }
+    @Override protected void onStop() {
+        if(!externalPermission && !promptInFlight && !permissionDialog) {
+            shizukuAsked=false; installAsked=false;
+        }
+        super.onStop();
+    }
+    @Override public void onBackPressed() {
+        if(page>=2){page=1;render();}else super.onBackPressed();
     }
     @Override protected void onSaveInstanceState(Bundle out) { out.putInt("page",page); super.onSaveInstanceState(out); }
     @Override protected void onDestroy() {
@@ -97,12 +94,12 @@ public final class MainActivity extends Activity {
     private int dp(float d){return (int)(d*getResources().getDisplayMetrics().density+.5f);}
     private int color(String s){return Color.parseColor(s);}
     private int bg(){return color(dark?"#17141D":"#FAF8FC");}
-    private int surface(){return color(dark?"#27232F":"#FFFFFF");}
+    private int surface(){return color(dark?"#B3322C3B":"#D9FFFFFF");}
     private int fg(){return color(dark?"#F8F1FA":"#26212D");}
     private int muted(){return color(dark?"#C4B9CA":"#756E80");}
     private int accent(){return color(dark?"#F5AAD0":"#A83D79");}
     private GradientDrawable rounded(int fill,float radius){
-        GradientDrawable d=new GradientDrawable();d.setColor(fill);d.setCornerRadius(dp(radius));return d;
+        GradientDrawable d=new GradientDrawable();d.setColor(fill);d.setCornerRadius(dp(radius));if(Color.alpha(fill)<255)d.setStroke(dp(1),color(dark?"#20FFFFFF":"#70FFFFFF"));return d;
     }
     private GradientDrawable gradient(String a,String b,int radius){
         GradientDrawable d=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{color(a),color(b)});
@@ -126,7 +123,7 @@ public final class MainActivity extends Activity {
     private TextView button(String title,boolean primary,Runnable action){
         TextView b=text(title,15,primary?color("#FFFFFF"):accent(),true);
         b.setGravity(Gravity.CENTER);b.setMinHeight(dp(50));pad(b,12);
-        b.setBackground(primary?gradient("#AE508A","#8466C6",22):rounded(color(dark?"#413249":"#F9EAF4"),22));
+        b.setBackground(primary?gradient("#AE508A","#8466C6",22):rounded(color(dark?"#A64B3950":"#CCF9EAF4"),22));
         b.setClickable(true);b.setFocusable(true);b.setOnClickListener(v->action.run());return b;
     }
     private void addButton(LinearLayout parent,String title,boolean primary,Runnable action){
@@ -137,7 +134,7 @@ public final class MainActivity extends Activity {
     }
     private void render(){
         if(isFinishing()||isDestroyed()) return;
-        root=vertical();root.setBackgroundColor(bg());
+        root=vertical();root.setBackground(gradient(dark?"#17141D":"#FAF8FC",dark?"#211A2B":"#F1EAF8",0));
         getWindow().setStatusBarColor(bg());getWindow().setNavigationBarColor(bg());
         getWindow().getDecorView().setSystemUiVisibility(dark?0:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         root.setOnApplyWindowInsetsListener((v,insets)->{
@@ -150,16 +147,16 @@ public final class MainActivity extends Activity {
         // Use an explicit inset-aware layout, including on Android 15+.
         getWindow().getDecorView().setSystemUiVisibility((dark?0:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR)
             |View.SYSTEM_UI_FLAG_LAYOUT_STABLE|View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
-        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setClipToPadding(false);
+        ScrollView scroll=new ElasticScrollView(this);scroll.setClipToPadding(false);
         body=vertical();body.setPadding(dp(20),dp(23),dp(20),dp(20));scroll.addView(body);
         root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         updateText=null;progress=null;statusText=null;
-        if(page==0) home();else if(page==1) settings();else about();
+        if(page==0) home();else if(page==1) {settings(); settingsFooter();}else if(page==2) about();else updatesPage();
         LinearLayout nav=horizontal();nav.setBackground(rounded(surface(),28));pad(nav,6);
         String[] names={"⌂  Главная","⚙  Настройки"};
         for(int i=0;i<2;i++){
-            final int next=i;TextView b=text(names[i],14,page==i?accent():muted(),true);b.setGravity(Gravity.CENTER);
-            b.setBackground(rounded(page==i?color(dark?"#453047":"#F9E5F0"):surface(),24));
+            final int next=i;TextView b=text(names[i],14,(page==0?0:1)==i?accent():muted(),true);b.setGravity(Gravity.CENTER);
+            b.setBackground(rounded((page==0?0:1)==i?color(dark?"#A64C3450":"#CCF9E5F0"):Color.TRANSPARENT,24));
             b.setMinHeight(dp(49));b.setFocusable(true);b.setOnClickListener(v->{page=next;render();});
             nav.addView(b,new LinearLayout.LayoutParams(0,-2,1));
         }
@@ -167,36 +164,34 @@ public final class MainActivity extends Activity {
         setContentView(root);root.requestApplyInsets();
     }
     private void home(){
-        heading(body,"SCM","Быстрые настройки");
-        boolean active=RateController.active(this);
+        heading(body,"SCM","Быстрые ярлыки");
+        boolean active=RateController.tilePresent(this);
         LinearLayout c=card(body);
-        c.setBackground(gradient(dark?"#513248":"#FCE2ED",dark?"#34304D":"#ECE4FF",27));
+        c.setBackground(gradient(dark?"#C4513248":"#DEFCE2ED",dark?"#C434304D":"#DEECE4FF",27));
         LinearLayout row=horizontal();
         ImageView icon=new ImageView(this);icon.setImageResource(R.drawable.ic_rate);
         icon.setBackground(gradient("#C96C9D","#9C77C9",19));pad(icon,12);
         row.addView(icon,new LinearLayout.LayoutParams(dp(54),dp(54)));
         LinearLayout labels=vertical();labels.setPadding(dp(13),0,dp(8),0);
         labels.addView(text("Частота экрана",19,fg(),true));gap(labels,5);
-        labels.addView(text(active?"60 Гц • восстановить":"Авто / исходная",14,muted(),false));
+        labels.addView(text(tileChanging?"Подождите…":active?"В шторке • 60 Гц / Авто":"60 Гц / Авто",14,muted(),false));
         row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
-        Switch sw=new Switch(this);sw.setChecked(active);sw.setEnabled(!RateController.busy());
+        Switch sw=new Switch(this);sw.setChecked(active);sw.setEnabled(!tileChanging);
         sw.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
         sw.setTrackTintList(ColorStateList.valueOf(active?color("#B45B95"):color("#A49AAA")));
-        sw.setContentDescription("Переключить частоту экрана");
+        sw.setContentDescription("Ярлык частоты экрана в шторке");
         sw.setOnClickListener(v->{
-            if(!RateController.ready()){sw.setChecked(RateController.active(this));requestShizuku();return;}
-            RateController.toggle(this,msg->{if(!isDestroyed()){toast(msg);render();}});render();
+            boolean desired=sw.isChecked();
+            sw.setChecked(RateController.tilePresent(this));
+            if(!RateController.ready()){requestShizuku();return;}
+            tileChanging=true;render();
+            RateController.setTile(this,desired,msg->{tileChanging=false;if(!isDestroyed()){toast(msg);render();}});
         });
-        row.addView(sw);c.addView(row);gap(c,15);
-        c.addView(text("Включено — запрос 60 Гц. Выключено — восстановление прежней частоты.",14,muted(),false));
-        addButton(c,"Добавить в шторку",true,this::addTile);
-        LinearLayout sh=card(body);
-        sh.addView(text("Shizuku",18,fg(),true));gap(sh,5);
-        sh.addView(text(RateController.ready()?"Подключён • доступ предоставлен":"Требуется подключение для системных действий",14,muted(),false));
-        if(!RateController.ready())addButton(sh,"Подключить Shizuku",false,this::requestShizuku);
-        LinearLayout note=card(body);
-        note.addView(text("Ваши ярлыки",18,fg(),true));gap(note,6);
-        note.addView(text("Новые действия появятся здесь в следующих версиях SCM.",14,muted(),false));
+        row.addView(sw);c.addView(row);
+    }
+    private void syncTile(){
+        if(!RateController.ready()||RateController.busy()||isDestroyed())return;
+        RateController.syncTile(this,msg->{if(!isDestroyed()){if(!msg.isEmpty())toast(msg);if(page==0)render();}});
     }
     private void settings(){
         heading(body,"Настройки","Внешний вид и приложение");
@@ -207,6 +202,16 @@ public final class MainActivity extends Activity {
         options.addView(light,new LinearLayout.LayoutParams(0,-2,1));
         View spacer=new View(this);options.addView(spacer,new LinearLayout.LayoutParams(dp(8),1));
         options.addView(night,new LinearLayout.LayoutParams(0,-2,1));theme.addView(options);
+    }
+    private void settingsFooter(){
+        LinearLayout foot=vertical();foot.setBackground(rounded(surface(),27));pad(foot,9);
+        foot.addView(button("Обновления GitHub   ›",false,()->{page=3;render();}),new LinearLayout.LayoutParams(-1,-2));
+        gap(foot,6);
+        foot.addView(button("О программе   •   "+BuildConfig.VERSION_NAME+"   ›",false,()->{page=2;render();}),new LinearLayout.LayoutParams(-1,-2));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(dp(20),dp(6),dp(20),dp(12));root.addView(foot,lp);
+    }
+    private void updatesPage(){
+        heading(body,"Обновления","GitHub • SCM");
         LinearLayout up=card(body);
         up.addView(text("Обновления GitHub",19,fg(),true));gap(up,7);
         up.addView(text("Установлена версия "+BuildConfig.VERSION_NAME,14,muted(),false));gap(up,12);
@@ -224,13 +229,7 @@ public final class MainActivity extends Activity {
             else if(release!=null) addButton(up,"Скачать "+release.name,true,this::download);
             addButton(up,"Проверить обновления",false,this::check);
         }
-        LinearLayout access=card(body);access.addView(text("Разрешения",19,fg(),true));gap(access,7);
-        access.addView(text(RateController.ready()?"Shizuku: предоставлено":"Shizuku: не подключён",14,muted(),false));
-        addButton(access,"Подключение Shizuku",false,this::requestShizuku);
-        access.addView(text(getPackageManager().canRequestPackageInstalls()?"Установка APK: разрешена":"Установка APK: не разрешена",14,muted(),false));
-        addButton(access,"Установка обновлений",false,this::openInstallSettings);
-        LinearLayout about=card(body);about.addView(text("О программе",19,fg(),true));
-        addButton(about,"SCM • "+BuildConfig.VERSION_NAME+"   ›",false,()->{page=2;render();});
+        addButton(body,"Назад",false,()->{page=1;render();});
     }
     private void about(){
         heading(body,"О программе","Информация о SCM");
@@ -238,7 +237,7 @@ public final class MainActivity extends Activity {
         ImageView image=new ImageView(this);image.setImageResource(R.drawable.ic_scm);
         c.addView(image,new LinearLayout.LayoutParams(dp(108),dp(108)));
         gap(c,10);c.addView(text("SCM",32,fg(),true));gap(c,7);
-        TextView version=text("Версия "+BuildConfig.VERSION_NAME,15,accent(),true);pad(version,12);version.setBackground(rounded(color(dark?"#413249":"#F9EAF4"),20));c.addView(version);
+        TextView version=text("Версия "+BuildConfig.VERSION_NAME,15,accent(),true);pad(version,12);version.setBackground(rounded(color(dark?"#A64B3950":"#CCF9EAF4"),20));c.addView(version);
         gap(c,20);c.addView(text("Создатель: josywtf",17,fg(),true));gap(c,8);
         c.addView(text("Ярлыки быстрых настроек Android",14,muted(),false));
         addButton(c,"GitHub",true,()->startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/"+Updater.REPO))));
@@ -249,54 +248,43 @@ public final class MainActivity extends Activity {
         if(dark==value)return;
         prefs.edit().putBoolean("dark",value).apply();recreate();
     }
-    private void addTile(){
-        if(Build.VERSION.SDK_INT>=33){
-            try{
-                getSystemService(StatusBarManager.class).requestAddTileService(new ComponentName(this,RefreshTile.class),
-                    "Частота экрана",Icon.createWithResource(this,R.drawable.ic_rate),getMainExecutor(),result->{
-                        if(result==StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED||result==StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED)
-                            toast("Ярлык доступен в шторке");
-                        else toast("Добавьте ярлык через редактирование шторки");
-                    });
-            }catch(Exception e){toast("Откройте редактирование шторки и добавьте «Частота экрана»");}
-        }else new AlertDialog.Builder(this).setTitle("Добавление ярлыка").setMessage("Разверните шторку, нажмите кнопку редактирования и перетащите плитку «Частота экрана» в активные.").setPositiveButton("Понятно",null).show();
-    }
-    private void maybeInitialShizuku(){
-        if(prefs!=null&&prefs.getBoolean("initial_shizuku",false)&&Shizuku.pingBinder()&&!promptInFlight)requestShizuku();
+    private void maybePromptPermissions(){
+        if(!resumed||isFinishing()||isDestroyed()||permissionDialog||promptInFlight)return;
+        if(!RateController.ready()&&!shizukuAsked){requestShizuku();return;}
+        offerInstallPermission();
     }
     private void requestShizuku(){
+        if(permissionDialog||promptInFlight)return;
+        shizukuAsked=true;
         try{
-            if(RateController.ready()){
-                prefs.edit().putBoolean("initial_shizuku",false).apply();toast("Shizuku подключён");render();offerInstallPermission();return;
-            }
-            if(Shizuku.pingBinder()){
-                prefs.edit().putBoolean("initial_shizuku",false).apply();
-                if(promptInFlight)return;
-                if(Shizuku.shouldShowRequestPermissionRationale()){
-                    toast("Разрешите SCM в списке приложений Shizuku");openShizuku();return;
-                }
+            if(RateController.ready()){syncTile();offerInstallPermission();return;}
+            if(Shizuku.pingBinder()&&!Shizuku.shouldShowRequestPermissionRationale()){
                 promptInFlight=true;Shizuku.requestPermission(SHIZUKU_REQUEST);return;
             }
         }catch(Exception e){promptInFlight=false;}
-        new AlertDialog.Builder(this).setTitle("Запустите Shizuku")
-            .setMessage("Установите и запустите Shizuku через беспроводную отладку или root. Вернитесь в SCM для выдачи доступа.")
+        permissionDialog=true;
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Подключите Shizuku")
+            .setMessage("Для управления ярлыками запустите Shizuku и предоставьте SCM доступ. Если доступ ранее отклонён, разрешите SCM в списке приложений Shizuku.")
             .setPositiveButton("Открыть Shizuku",(d,w)->openShizuku())
-            .setNegativeButton("Позже",(d,w)->offerInstallPermission()).show();
+            .setNegativeButton("Позже",null).create();
+        dialog.setOnDismissListener(d->{permissionDialog=false;if(!externalPermission)maybePromptPermissions();});
+        dialog.show();
     }
     private void openShizuku(){
         Intent i=getPackageManager().getLaunchIntentForPackage("moe.shizuku.privileged.api");
         if(i==null)i=new Intent(Intent.ACTION_VIEW,Uri.parse("https://shizuku.rikka.app/download/"));
-        try{startActivity(i);}catch(Exception e){toast("Установите Shizuku вручную");}
+        try{externalPermission=true;startActivity(i);}catch(Exception e){externalPermission=false;toast("Установите Shizuku вручную");}
     }
     private void offerInstallPermission(){
-        if(getPackageManager().canRequestPackageInstalls()||prefs.getBoolean("install_explained",false)||isFinishing()||isDestroyed())return;
-        prefs.edit().putBoolean("install_explained",true).apply();
-        new AlertDialog.Builder(this).setTitle("Обновления SCM").setMessage("Разрешите установку из SCM, чтобы обновлять приложение напрямую из GitHub.")
-            .setPositiveButton("Разрешить",(d,w)->openInstallSettings()).setNegativeButton("Позже",null).show();
+        if(!resumed||permissionDialog||promptInFlight||externalPermission||installAsked||getPackageManager().canRequestPackageInstalls()||isFinishing()||isDestroyed())return;
+        installAsked=true;permissionDialog=true;
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Обновления SCM").setMessage("Разрешите установку из SCM, чтобы обновлять приложение напрямую из GitHub.")
+            .setPositiveButton("Разрешить",(d,w)->openInstallSettings()).setNegativeButton("Позже",null).create();
+        dialog.setOnDismissListener(d->permissionDialog=false);dialog.show();
     }
     private void openInstallSettings(){
-        try{startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+getPackageName())));}
-        catch(Exception e){toast("Откройте разрешение установки неизвестных приложений в настройках Android");}
+        try{externalPermission=true;startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+getPackageName())));}
+        catch(Exception e){externalPermission=false;toast("Откройте разрешение установки неизвестных приложений в настройках Android");}
     }
     private void check(){
         if(updateBusy)return;updateBusy=true;release=null;downloaded=null;percent=-1;updateStatus="Проверка GitHub…";render();

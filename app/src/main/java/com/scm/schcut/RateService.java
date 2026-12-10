@@ -7,7 +7,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.concurrent.TimeUnit;
 
-// Shizuku user service: only the two display settings are exposed.
+// Only SCM's own tile and the two display settings are exposed.
 public final class RateService extends IRateService.Stub {
     private static String key(int k) {
         if (k == 0) return "min_refresh_rate";
@@ -19,6 +19,9 @@ public final class RateService extends IRateService.Stub {
         ArrayList<String> cmd = new ArrayList<>();
         Collections.addAll(cmd, "/system/bin/settings", "--user", String.valueOf(user), op, "system", k);
         if (value != null) cmd.add(value);
+        return execute(cmd);
+    }
+    private static String execute(java.util.List<String> cmd) {
         try {
             java.lang.Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
             try {
@@ -33,7 +36,7 @@ public final class RateService extends IRateService.Stub {
                     }
                     return result;
                 }
-            } finally { p.destroy(); }
+            } finally { p.destroyForcibly(); }
         } catch (Exception e) { throw new IllegalStateException("Settings: " + e.getMessage()); }
     }
     @Override public String readRate(int user, int k) {
@@ -45,6 +48,21 @@ public final class RateService extends IRateService.Stub {
         float hz = Float.parseFloat(value);
         if (!Float.isFinite(hz) || hz < 0 || hz > 1000) throw new IllegalArgumentException("Invalid rate");
         command(user, "put", key(k), value);
+    }
+    private static final String COMPONENT = "com.scm.schcut/com.scm.schcut.RefreshTile";
+    @Override public boolean hasTile(int user) {
+        if (user < 0) throw new IllegalArgumentException("Invalid user");
+        String raw = execute(java.util.Arrays.asList("/system/bin/settings", "--user", String.valueOf(user), "get", "secure", "sysui_qs_tiles"));
+        for (String item : raw.split(",")) {
+            String spec = item.trim();
+            if (spec.equals("custom(" + COMPONENT + ")") || spec.equals("custom(com.scm.schcut/.RefreshTile)")) return true;
+        }
+        return false;
+    }
+    @Override public void setTile(int user, boolean enabled) {
+        String current = execute(java.util.Arrays.asList("/system/bin/am", "get-current-user"));
+        if (!String.valueOf(user).equals(current)) throw new IllegalStateException("Неверный активный пользователь");
+        execute(java.util.Arrays.asList("/system/bin/cmd", "statusbar", enabled ? "add-tile" : "remove-tile", COMPONENT));
     }
     @Override public void destroy() { System.exit(0); }
 }

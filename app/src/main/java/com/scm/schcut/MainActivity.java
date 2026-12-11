@@ -638,8 +638,8 @@ public final class MainActivity extends Activity {
         icon.setBackground(gradient(dark?"#C9C96C9D":"#E99F477F",dark?"#C99C77C9":"#E97750AF",19));pad(icon,12);
         row.addView(icon,new LinearLayout.LayoutParams(dp(54),dp(54)));
         LinearLayout labels=vertical();labels.setPadding(dp(13),0,dp(8),0);
-        labels.addView(text("Частота экрана",19,fg(),true));gap(labels,5);
-        labels.addView(text(tileChanging?"Подождите…":active?"В шторке • 60 Гц / Авто":"60 Гц / Авто",14,muted(),false));
+        labels.addView(text("Частота экрана  ›",19,fg(),true));gap(labels,5);
+        labels.addView(text(tileChanging?"Подождите…":(active?"В шторке • ":"")+RateController.selectedHz(this)+" Гц / Авто",14,muted(),false));
         row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
         Switch sw=new Switch(this);sw.setChecked(active);sw.setEnabled(!tileChanging);
         sw.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
@@ -653,7 +653,48 @@ public final class MainActivity extends Activity {
             RateController.setTile(this,desired,msg->{tileChanging=false;if(!isDestroyed()){toast(msg);render();}});
         });
         row.addView(sw);c.addView(row);
+        c.setFocusable(true);c.setClickable(true);pressMotion(c);c.setOnClickListener(v->showRateOptions());
+        c.setContentDescription("Настройки частоты экрана");
         monitorCard();
+    }
+    private void showRateOptions(){
+        final android.app.Dialog dialog=new android.app.Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout panel=glassDialogPanel();
+        panel.addView(text("Частота экрана",21,fg(),true));
+        gap(panel,5);
+        panel.addView(text("Выберите частоту для следующего включения плитки",13,muted(),false));
+        gap(panel,14);
+        LinearLayout items=vertical();
+        for(int hz:new int[]{30,60}){
+            boolean selected=RateController.selectedHz(this)==hz;
+            LinearLayout row=horizontal();
+            row.setMinimumHeight(dp(48));row.setPadding(dp(12),dp(6),dp(10),dp(6));
+            row.setBackground(glass(selected,20));
+            TextView label=text(hz+" Гц",16,selected?selectedText():fg(),true);
+            row.addView(label,new LinearLayout.LayoutParams(0,-2,1));
+            android.widget.RadioButton radio=new android.widget.RadioButton(this);
+            radio.setChecked(selected);
+            radio.setClickable(false);radio.setFocusable(false);
+            radio.setButtonTintList(new ColorStateList(
+                new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},
+                new int[]{accent(),muted()}));
+            row.addView(radio,new LinearLayout.LayoutParams(-2,-2));
+            row.setContentDescription(hz+" Гц"+(selected?", выбрано":""));
+            row.setOnClickListener(v->{
+                if(!RateController.selectHz(this,hz)){toast("Не удалось сохранить частоту");return;}
+                dialog.dismiss();render();
+            });
+            row.setFocusable(true);pressMotion(row);
+            items.addView(row,new LinearLayout.LayoutParams(-1,-2));
+            if(hz==30)gap(items,6);
+        }
+        panel.addView(items,new LinearLayout.LayoutParams(-1,-2));
+        if(RateController.active(this)){
+            gap(panel,10);
+            panel.addView(text("Сначала выключите активный режим в шторке, затем включите снова.",13,muted(),false));
+        }
+        showGlassDialog(dialog,panel);
     }
     private void monitorCard(){
         boolean present=MonitorAccess.present(this);

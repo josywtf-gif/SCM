@@ -25,14 +25,26 @@ final class RateController {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final AtomicBoolean BUSY = new AtomicBoolean();
     private static SharedPreferences prefs(Context c) { return c.getSharedPreferences("rate", Context.MODE_PRIVATE); }
+    // Keep the user's choice separate from the restoration snapshot, which is cleared on reset.
+    static int selectedHz(Context c) {
+        return c.getSharedPreferences("rate_options", Context.MODE_PRIVATE).getInt("hz", 60)==30?30:60;
+    }
+    static boolean selectHz(Context c,int hz) {
+        if(hz!=30&&hz!=60)throw new IllegalArgumentException("Invalid refresh rate");
+        boolean saved=c.getSharedPreferences("rate_options", Context.MODE_PRIVATE).edit().putInt("hz",hz).commit();
+        if(saved)TileService.requestListeningState(c,new ComponentName(c,RefreshTile.class));
+        return saved;
+    }
+    // Existing saved snapshots from previous versions always represent 60 Hz.
+    static int activeHz(Context c) { return prefs(c).getInt("targetHz",60)==30?30:60; }
     static boolean active(Context c) { return prefs(c).getBoolean("saved", false); }
     static boolean confirmed(Context c) {
-        return active(c)&&prefs(c).getBoolean("confirmed",false)&&at60(c);
+        return active(c)&&prefs(c).getBoolean("confirmed",false)&&atRate(c,activeHz(c));
     }
     static String tileSubtitle(Context c) {
         if(busy())return "Переключение";
-        if(!active(c))return "Авто / исходная";
-        if(confirmed(c))return "60 Гц • восстановить";
+        if(!active(c))return "Авто • "+selectedHz(c)+" Гц";
+        if(confirmed(c))return activeHz(c)+" Гц • восстановить";
         return "Не подтверждено • сброс";
     }
     static boolean busy() { return BUSY.get(); }
@@ -41,17 +53,17 @@ final class RateController {
         catch (Exception e) { return false; }
     }
     private static Display display(Context c) { return c.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY); }
-    private static boolean at60(Context c){
+    private static boolean atRate(Context c,int hz){
         Display d=display(c);
-        return d!=null&&Math.abs(d.getMode().getRefreshRate()-60f)<.7f&&Math.abs(d.getRefreshRate()-60f)<.7f;
+        return d!=null&&Math.abs(d.getMode().getRefreshRate()-hz)<.7f&&Math.abs(d.getRefreshRate()-hz)<.7f;
     }
-    private static float mode60(Context c) {
+    private static float modeRate(Context c,int hz) {
         Display d = c.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
         if (d == null) return 0;
         Display.Mode current = d.getMode();
         for (Display.Mode m : d.getSupportedModes()) {
             if (m.getPhysicalWidth() == current.getPhysicalWidth() && m.getPhysicalHeight() == current.getPhysicalHeight()
-                && Math.abs(m.getRefreshRate() - 60f) < 0.6f) return m.getRefreshRate();
+                && Math.abs(m.getRefreshRate() - hz) < 0.6f) return m.getRefreshRate();
         }
         return 0;
     }
@@ -137,9 +149,11 @@ final class RateController {
                     restore(s, user, p);
                     message = "Исходный режим восстановлен";
                 } else {
-                    float target=mode60(c);
-                    if (target==0) throw new IllegalStateException("Режим 60 Гц не обнаружен");
+                    int hz=selectedHz(c);
+                    float target=modeRate(c,hz);
+                    if (target==0) throw new IllegalStateException("Режим "+hz+" Гц не обнаружен");
                     String targetValue=Float.toString(target);
+                    String integerValue=Integer.toString(hz);
                     String miui="null",secureUser="null",peak="null",preferred="не запрошен";
                     try {
                         if(isXiaomi()){
@@ -149,42 +163,42 @@ final class RateController {
                         }
                         boolean threeKeys=isXiaomi()&&isNumericHz(c,peak)&&isNumericHz(c,secureUser)&&isNumericHz(c,miui);
                         if(threeKeys){
-                            applyXiaomiThreeKeys(s,user,p,peak,secureUser,miui);
+                            applyXiaomiThreeKeys(s,user,p,peak,secureUser,miui,hz);
                         }else{
                         if(isXiaomi()){
                             // Older HyperOS variants expose a selector (0/1) or literal Hz.
                             if(valid(miui)&&!"null".equals(miui)&&(Float.parseFloat(miui)==0||isNumericHz(c,miui))){
-                                if(!p.edit().putString("miui",miui).putBoolean("saved",true).putBoolean("confirmed",false).commit())
+                                if(!p.edit().putString("miui",miui).putInt("targetHz",hz).putBoolean("saved",true).putBoolean("confirmed",false).commit())
                                     throw new IllegalStateException("Не удалось сохранить исходный режим");
                                 if(valid(secureUser)&&!"null".equals(secureUser)){
                                     float v=Float.parseFloat(secureUser);
-                                    String value=(v==0||v==1)?"1":isNumericHz(c,secureUser)?"60":null;
+                                    String value=(v==0||v==1)?"1":isNumericHz(c,secureUser)?integerValue:null;
                                     if(value!=null){
                                         if(!p.edit().putString("secureUser",secureUser).commit())throw new IllegalStateException("Не удалось сохранить исходный режим");
                                         write(s,user,4,value);
                                     }
                                 }
-                                write(s,user,3,"60");
+                                write(s,user,3,integerValue);
                             }
                         }
-                        applyStandard(c,s,user,p,targetValue);
-                        if(isXiaomi()&&!await60(c)&&android.os.Build.VERSION.SDK_INT>=31){
+                        applyStandard(c,s,user,p,targetValue,hz);
+                        if(isXiaomi()&&!awaitRate(c,hz)&&android.os.Build.VERSION.SDK_INT>=31){
                             Display d=display(c);Display.Mode mode=d.getMode();
                             preferred=s.preferredMode();
                             if(!p.edit().putString("preferred",preferred).commit())throw new IllegalStateException("Не удалось сохранить исходный режим");
                             s.setPreferredMode(mode.getPhysicalWidth()+" "+mode.getPhysicalHeight()+" "+targetValue);
                         }
                         }
-                        if(!await60(c))throw new IllegalStateException("Прошивка не применила 60 Гц");
-                        if(threeKeys&&!threeKeysAt60(s,user))throw new IllegalStateException("HyperOS изменил записанные значения");
-                        if(!p.edit().putBoolean("confirmed",true).commit())throw new IllegalStateException("Не удалось сохранить подтверждение");
+                        if(!awaitRate(c,hz))throw new IllegalStateException("Прошивка не применила "+hz+" Гц");
+                        if(threeKeys&&!threeKeysAtRate(s,user,hz))throw new IllegalStateException("HyperOS изменил записанные значения");
+                        if(!p.edit().putInt("targetHz",hz).putBoolean("confirmed",true).commit())throw new IllegalStateException("Не удалось сохранить подтверждение");
                     } catch(Exception e) {
                         if(active(c)){
                             try{restore(s,user,p);}catch(Exception ignored){throw new IllegalStateException("Не удалось восстановить исходный режим. Нажмите плитку повторно");}
                         }
                         throw e;
                     }
-                    message = "Режим 60 Гц подтверждён";
+                    message = "Режим "+hz+" Гц подтверждён";
                 }
             } catch (Exception e) { message = e.getMessage() == null ? "Ошибка переключения" : e.getMessage(); }
             finally {
@@ -203,42 +217,42 @@ final class RateController {
         String b=android.os.Build.BRAND.toLowerCase(java.util.Locale.ROOT);
         return m.equals("xiaomi")||b.equals("xiaomi")||b.equals("redmi")||b.equals("poco");
     }
-    private static void applyXiaomiThreeKeys(IRateService s,int user,SharedPreferences p,String peak,String secureUser,String miui)throws Exception{
+    private static void applyXiaomiThreeKeys(IRateService s,int user,SharedPreferences p,String peak,String secureUser,String miui,int hz)throws Exception{
         // All originals are read before any write, even if an observer updates another key.
         if(!p.edit().putString("peak",peak).putString("secureUser",secureUser).putString("miui",miui)
-            .putBoolean("xiaomiThreeKeys",true).putBoolean("saved",true).putBoolean("confirmed",false).commit())
+            .putBoolean("xiaomiThreeKeys",true).putInt("targetHz",hz).putBoolean("saved",true).putBoolean("confirmed",false).commit())
             throw new IllegalStateException("Не удалось сохранить исходный режим");
         // Apply the observed integer values without min_refresh_rate or preferred mode.
-        s.writeRate(user,1,"60");
-        s.writeRate(user,4,"60");
-        s.writeRate(user,3,"60");
-        if(!threeKeysAt60(s,user))throw new IllegalStateException("HyperOS отклонил параметры 60 Гц");
+        s.writeRate(user,1,Integer.toString(hz));
+        s.writeRate(user,4,Integer.toString(hz));
+        s.writeRate(user,3,Integer.toString(hz));
+        if(!threeKeysAtRate(s,user,hz))throw new IllegalStateException("HyperOS отклонил параметры "+hz+" Гц");
     }
-    private static boolean threeKeysAt60(IRateService s,int user)throws Exception{
-        return numeric60(s.readRate(user,1))&&numeric60(s.readRate(user,4))&&numeric60(s.readRate(user,3));
+    private static boolean threeKeysAtRate(IRateService s,int user,int hz)throws Exception{
+        return numericRate(s.readRate(user,1),hz)&&numericRate(s.readRate(user,4),hz)&&numericRate(s.readRate(user,3),hz);
     }
-    private static boolean numeric60(String value){
-        return valid(value)&&!"null".equals(value)&&Float.parseFloat(value)==60f;
+    private static boolean numericRate(String value,int hz){
+        return valid(value)&&!"null".equals(value)&&Float.parseFloat(value)==hz;
     }
-    private static void applyStandard(Context c,IRateService s,int user,SharedPreferences p,String target) throws Exception{
+    private static void applyStandard(Context c,IRateService s,int user,SharedPreferences p,String target,int hz) throws Exception{
         String min=s.readRate(user,0),peak=s.readRate(user,1);
         if(!valid(min)||!valid(peak))throw new IllegalStateException("Не удалось прочитать исходный режим");
-        if(!p.edit().putString("min",min).putString("peak",peak).putBoolean("saved",true).putBoolean("confirmed",false).commit())
+        if(!p.edit().putString("min",min).putString("peak",peak).putInt("targetHz",hz).putBoolean("saved",true).putBoolean("confirmed",false).commit())
             throw new IllegalStateException("Не удалось сохранить исходный режим");
         write(s,user,0,target);write(s,user,1,target);
-        if(!isXiaomi()&&!await60(c)){
+        if(!isXiaomi()&&!awaitRate(c,hz)){
             String vendor=s.readRate(user,2);
             if(isNumericHz(c,vendor)){
                 if(!p.edit().putString("vendor",vendor).commit())throw new IllegalStateException("Не удалось сохранить исходный режим");
-                write(s,user,2,"60");
+                write(s,user,2,Integer.toString(hz));
             }
         }
     }
-    private static boolean await60(Context c) throws InterruptedException {
+    private static boolean awaitRate(Context c,int hz) throws InterruptedException {
         int confirmed=0;
         for(int i=0;i<15;i++){
             Thread.sleep(180);
-            if(at60(c)){if(++confirmed>=6)return true;}else confirmed=0;
+            if(atRate(c,hz)){if(++confirmed>=6)return true;}else confirmed=0;
         }
         return false;
     }

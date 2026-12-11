@@ -145,3 +145,5 @@ jobs:
 # Release: human-friendly system switches with verified state and no raw numeric editors
 
 # Release: selectable battery charge percentage in monitoring overlay
+
+# Release: selectable 30 or 60 Hz refresh-rate tile

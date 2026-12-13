@@ -197,3 +197,5 @@ jobs:
 # Release: correct duplicate attribution regression fixture size
 
 # Release: always-visible battery chart, screen activity and compact expandable statistics
+
+# Release: concise battery statistics without technical explanations

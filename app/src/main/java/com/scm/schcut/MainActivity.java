@@ -353,6 +353,7 @@ public final class MainActivity extends Activity {
         });
         final android.view.ViewGroup scroll;
         body=vertical();body.setPadding(dp(20),0,dp(20),dp(20));
+        final LinearLayout scrollBody=body;
         if(page==PAGE_APPS){
             appsList=new AppsListView();
             appsList.setDivider(null);appsList.setDividerHeight(0);
@@ -367,19 +368,27 @@ public final class MainActivity extends Activity {
         scroll.setClipToPadding(false);scroll.setClipChildren(true);
         FrameLayout stage=new FrameLayout(this){
             @Override protected void onMeasure(int widthSpec,int heightSpec){
-                // Reserve the measured overlays at the scroll endpoints, without clipping moving
-                // content under the status bar or the floating bottom capsules.
+                // The ScrollView's entire height is the visible viewport. Reserve the
+                // overlays INSIDE its scrolling child so the real scroll range includes
+                // the trailing space, even with clipToPadding disabled. Keep ListView's
+                // native padding for its recycled rows and position restoration.
                 int exactWidth=View.MeasureSpec.makeMeasureSpec(View.MeasureSpec.getSize(widthSpec),View.MeasureSpec.EXACTLY);
                 int freeHeight=View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED);
                 overlayHeader.measure(exactWidth,freeHeight);
                 overlayFooter.measure(exactWidth,freeHeight);
                 int top=overlayHeader.getMeasuredHeight();
-                int horizontal=scroll instanceof ListView?dp(20):0;
-                int left=horizontal+insetLeft,right=horizontal+insetRight;
-                int bottom=overlayFooter.getMeasuredHeight()+(scroll instanceof ListView?dp(8):0);
-                if(scroll.getPaddingTop()!=top||scroll.getPaddingBottom()!=bottom||
+                boolean list=scroll instanceof ListView;
+                int left=(list?dp(20):0)+insetLeft,right=(list?dp(20):0)+insetRight;
+                int bottom=overlayFooter.getMeasuredHeight();
+                int scrollTop=list?top:0,scrollBottom=list?bottom+dp(8):0;
+                if(scroll.getPaddingTop()!=scrollTop||scroll.getPaddingBottom()!=scrollBottom||
                     scroll.getPaddingLeft()!=left||scroll.getPaddingRight()!=right)
-                    scroll.setPadding(left,top,right,bottom);
+                    scroll.setPadding(left,scrollTop,right,scrollBottom);
+                if(!list){
+                    int contentBottom=bottom+dp(20);
+                    if(scrollBody.getPaddingTop()!=top||scrollBody.getPaddingBottom()!=contentBottom)
+                        scrollBody.setPadding(dp(20),top,dp(20),contentBottom);
+                }
                 super.onMeasure(widthSpec,heightSpec);
             }
         };

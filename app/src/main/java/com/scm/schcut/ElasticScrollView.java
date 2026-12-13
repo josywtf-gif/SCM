@@ -16,6 +16,14 @@ final class ElasticScrollView extends ScrollView {
         setOverScrollMode(OVER_SCROLL_NEVER);setFillViewport(fill);
     }
     boolean isMoving(){return motion!=null&&motion.isMoving();}
+    @Override public boolean canScrollVertically(int direction){
+        View child=getChildAt(0);
+        if(child==null||getHeight()<=0)return false;
+        // Match ScrollView.scrollTo's actual bounds. The generic scrollbar
+        // range/extent can differ when padding is not clipped.
+        int range=Math.max(0,child.getHeight()-(getHeight()-getPaddingTop()-getPaddingBottom()));
+        return direction<0?getScrollY()>0:direction>0&&getScrollY()<range;
+    }
     @Override public boolean dispatchTouchEvent(MotionEvent event){
         if(getChildAt(0)==null)return super.dispatchTouchEvent(event);
         boolean handled=motion.dispatch(event,super::dispatchTouchEvent);

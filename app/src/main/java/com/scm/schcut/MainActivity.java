@@ -393,7 +393,7 @@ public final class MainActivity extends Activity {
         else {
             if(page==PAGE_SHORTCUTS)home();else if(page==PAGE_STATS)batteryPage();else if(page==PAGE_APPS)applications();
             LinearLayout nav=horizontal();
-            String[] names={"Ярлыки","Статистика","Приложения"};
+            String[] names={"Ярлыки","Батарея","Приложения"};
             int[] pages={PAGE_SHORTCUTS,PAGE_STATS,PAGE_APPS};
             for(int i=0;i<pages.length;i++){
                 final int next=pages[i];boolean selected=page==next;
@@ -845,7 +845,7 @@ public final class MainActivity extends Activity {
         c.setContentDescription("Настройки защиты устройства");
     }
     private void batteryPage(){
-        heading(body,"Статистика","Батарея и энергопотребление");
+        heading(body,"Батарея","Статистика энергопотребления");
         LinearLayout control=card(body);LinearLayout row=horizontal();LinearLayout labels=vertical();
         labels.addView(text("Сбор статистики",18,fg(),true));gap(labels,4);
         batteryPageStatus=text("",13,muted(),false);labels.addView(batteryPageStatus);
@@ -1117,7 +1117,7 @@ public final class MainActivity extends Activity {
         });
     }
     private void batteryStatsSettings(){
-        LinearLayout section=card(body);section.addView(text("Статистика",19,fg(),true));gap(section,10);
+        LinearLayout section=card(body);section.addView(text("Батарея",19,fg(),true));gap(section,10);
         LinearLayout row=horizontal();
         LinearLayout labels=vertical();labels.addView(text("Статистика батареи",15,fg(),true));
         labels.addView(text("Очистить накопленные данные SCM",12,muted(),false));

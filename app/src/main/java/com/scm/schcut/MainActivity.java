@@ -33,7 +33,7 @@ import java.util.concurrent.Executors;
 import rikka.shizuku.Shizuku;
 
 public final class MainActivity extends Activity {
-    private static final int SHIZUKU_REQUEST=301;
+    private static final int SHIZUKU_REQUEST=301, PROTECTION_NOTIFICATION_REQUEST=302;
     private static final String APP_PREFS="scm";
     private SharedPreferences prefs;
     private boolean dark, updateBusy, promptInFlight, shizukuAsked, installAsked, permissionDialog, externalPermission, resumed, tileChanging;
@@ -61,6 +61,11 @@ public final class MainActivity extends Activity {
     private FrameLayout updateCapsule;
     private ProgressBar progress;
     private final ExecutorService updates=Executors.newSingleThreadExecutor();
+    private final android.content.BroadcastReceiver protectionState=new android.content.BroadcastReceiver(){
+        @Override public void onReceive(android.content.Context context,Intent intent){
+            if(resumed&&!isDestroyed()&&page==PAGE_SHORTCUTS)render();
+        }
+    };
     private final Shizuku.OnRequestPermissionResultListener permissionListener=(request,result)->{
         if(request!=SHIZUKU_REQUEST) return;
         promptInFlight=false;
@@ -91,6 +96,9 @@ public final class MainActivity extends Activity {
         if(dark) setTheme(R.style.AppThemeDark);
         super.onCreate(b);
         configureWindow();
+        android.content.IntentFilter protectionFilter=new android.content.IntentFilter(ProtectionService.STATE_CHANGED);
+        if(Build.VERSION.SDK_INT>=33)registerReceiver(protectionState,protectionFilter,android.content.Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(protectionState,protectionFilter);
         if(b!=null){
             int savedPage=b.getInt("page",PAGE_SHORTCUTS);
             page=savedPage==PAGE_APPS||savedPage==PAGE_SETTINGS?savedPage:PAGE_SHORTCUTS;
@@ -144,6 +152,7 @@ public final class MainActivity extends Activity {
         }
     }
     @Override protected void onDestroy() {
+        unregisterReceiver(protectionState);
         if(aboutDialog!=null)aboutDialog.dismiss();
         Shizuku.removeRequestPermissionResultListener(permissionListener);
         Shizuku.removeBinderReceivedListener(binderReceived);
@@ -646,6 +655,7 @@ public final class MainActivity extends Activity {
         c.setFocusable(true);c.setClickable(true);pressMotion(c);c.setOnClickListener(v->showRateOptions());
         c.setContentDescription("Настройки частоты экрана");
         monitorCard();
+        protectionCard();
     }
     private void showRateOptions(){
         final android.app.Dialog dialog=new android.app.Dialog(this);
@@ -712,6 +722,102 @@ public final class MainActivity extends Activity {
         // Clicks on the switch are consumed by the switch; the rest opens options.
         c.setFocusable(true);c.setClickable(true);pressMotion(c);c.setOnClickListener(v->showMonitorOptions());
         c.setContentDescription("Настройки показателей мониторинга");
+    }
+    private void protectionCard(){
+        boolean enabled=ProtectionService.active()||ProtectionService.starting();
+        LinearLayout c=card(body);
+        c.setBackground(gradient(dark?"#8D62405B":"#B6FCE2ED",dark?"#77503F70":"#A6ECE4FF",27));
+        LinearLayout row=horizontal();
+        ImageView icon=new ImageView(this);icon.setImageResource(R.drawable.ic_protection);
+        icon.setBackground(gradient(dark?"#C9C96C9D":"#E99F477F",dark?"#C99C77C9":"#E97750AF",19));pad(icon,12);
+        row.addView(icon,new LinearLayout.LayoutParams(dp(54),dp(54)));
+        LinearLayout labels=vertical();labels.setPadding(dp(13),0,dp(8),0);
+        labels.addView(text("Защита устройства  ›",19,fg(),true));gap(labels,5);
+        int count=Integer.bitCount(ProtectionOptions.selected(this));
+        String state=ProtectionService.starting()?"Запуск…":ProtectionService.active()?"Включена":"Выключена";
+        labels.addView(text(state+" • "+count+(count==1?" условие":" условия"),14,muted(),false));
+        row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+        Switch sw=new Switch(this);sw.setChecked(enabled);
+        sw.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
+        sw.setTrackTintList(ColorStateList.valueOf(enabled?color(dark?"#B45B95":"#874077"):color(dark?"#A49AAA":"#746B80")));
+        sw.setContentDescription("Включить защиту устройства");
+        sw.setOnClickListener(v->{
+            if(sw.isChecked())enableProtection();else ProtectionService.stop(this);
+            render();
+        });
+        row.addView(sw);c.addView(row);
+        c.setFocusable(true);c.setClickable(true);pressMotion(c);
+        c.setOnClickListener(v->showProtectionOptions());
+        c.setContentDescription("Настройки защиты устройства");
+    }
+    private void enableProtection(){
+        if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},PROTECTION_NOTIFICATION_REQUEST);
+            return;
+        }
+        if(!ProtectionService.alertsAvailable(this)){
+            toast("Разрешите уведомления защиты SCM");
+            try{startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName()));}
+            catch(RuntimeException ignored){}
+            return;
+        }
+        try{ProtectionService.start(this);}catch(RuntimeException e){toast("Не удалось включить защиту");}
+    }
+    @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){
+        super.onRequestPermissionsResult(request,permissions,results);
+        if(request==PROTECTION_NOTIFICATION_REQUEST){
+            if(results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED)enableProtection();
+            else toast("Без уведомлений защита не будет предупреждать об опасности");
+            if(!isDestroyed())render();
+        }
+    }
+    private void showProtectionOptions(){
+        final int[] selected={ProtectionOptions.selected(this)};
+        final android.app.Dialog dialog=new android.app.Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout panel=glassDialogPanel();
+        panel.addView(text("Защита устройства",21,fg(),true));gap(panel,5);
+        panel.addView(text("Выберите условия для предупреждений",13,muted(),false));gap(panel,14);
+        ScrollView scroll=new ScrollView(this);scroll.setVerticalScrollBarEnabled(false);
+        LinearLayout items=vertical();scroll.addView(items,new ScrollView.LayoutParams(-1,-2));
+        panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));gap(panel,14);
+        LinearLayout actions=horizontal();
+        TextView cancel=button("Отмена",false,dialog::dismiss);
+        TextView apply=button("Применить",true,()->{
+            if(selected[0]==0)return;
+            ProtectionOptions.save(this,selected[0]);dialog.dismiss();render();
+        });
+        actions.addView(cancel,new LinearLayout.LayoutParams(0,-2,1));
+        actions.addView(new View(this),new LinearLayout.LayoutParams(dp(10),1));
+        actions.addView(apply,new LinearLayout.LayoutParams(0,-2,1));
+        panel.addView(actions,new LinearLayout.LayoutParams(-1,-2));
+        String[] names={"Перегрев батареи","Разряжен"};
+        String[] descriptions={"Температура выше 40 °C","Заряд ниже 20%"};
+        for(int i=0;i<names.length;i++){
+            int bit=1<<i;
+            boolean checked=(selected[0]&bit)!=0;
+            LinearLayout row=horizontal();row.setMinimumHeight(dp(56));row.setPadding(dp(12),dp(6),dp(10),dp(6));
+            row.setBackground(glass(checked,20));
+            LinearLayout labels=vertical();
+            TextView label=text(names[i],15,checked?selectedText():fg(),true);
+            TextView detail=text(descriptions[i],13,checked?selectedText():muted(),false);
+            labels.addView(label);gap(labels,3);labels.addView(detail);
+            row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+            CheckBox check=new CheckBox(this);check.setChecked(checked);
+            check.setButtonTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{accent(),muted()}));
+            check.setContentDescription(names[i]+". "+descriptions[i]);
+            row.addView(check,new LinearLayout.LayoutParams(-2,-2));
+            check.setOnCheckedChangeListener((v,on)->{
+                if(on)selected[0]|=bit;else selected[0]&=~bit;
+                row.setBackground(glass(on,20));label.setTextColor(on?selectedText():fg());detail.setTextColor(on?selectedText():muted());
+                apply.setEnabled(selected[0]!=0);apply.setAlpha(selected[0]!=0?1f:.45f);
+            });
+            row.setOnClickListener(v->check.toggle());row.setFocusable(true);pressMotion(row);
+            items.addView(row,new LinearLayout.LayoutParams(-1,-2));gap(items,6);
+        }
+        gap(items,5);
+        items.addView(text("Звуковое предупреждение и вибрация по настройкам Android. Работает независимо от мониторинга.",13,muted(),false));
+        showGlassDialog(dialog,panel);
     }
     private String monitorCountLabel(int count){return count+" "+(count==1?"показатель":count<=4?"показателя":"показателей");}
     private void showMonitorOptions(){

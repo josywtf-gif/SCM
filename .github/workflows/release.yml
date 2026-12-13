@@ -149,3 +149,5 @@ jobs:
 # Release: selectable 30 or 60 Hz refresh-rate tile
 
 # Release: adjustable monitoring overlay size and removal of the system settings tab
+
+# Release: battery overheating and low charge protection alerts

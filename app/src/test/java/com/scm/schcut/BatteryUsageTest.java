@@ -37,5 +37,17 @@ public class BatteryUsageTest {
         assertEquals(2,m.get("state:u0a123:bg"),.001);
         assertEquals(1,m.get("state:u0a123:fgs"),.001);
     }
+    @Test public void onlyMeasurableAppDrainIsVisible(){
+        assertFalse(BatteryUsage.visibleApp(0));
+        assertFalse(BatteryUsage.visibleApp(0.001));
+        assertFalse(BatteryUsage.visibleApp(0.099));
+        assertTrue(BatteryUsage.visibleApp(0.1));
+        assertTrue(BatteryUsage.visibleApp(3));
+        assertFalse(BatteryUsage.visibleApp(Double.NaN));
+        Map<String,Double> sum=new HashMap<>(),a=new HashMap<>(),b=new HashMap<>(),c=new HashMap<>();
+        a.put("uid:1000",1d);b.put("uid:1000",1.04);c.put("uid:1000",1.11);
+        BatteryUsage.accumulate(sum,a,b);assertFalse(BatteryUsage.visibleApp(sum.get("uid:1000")));
+        BatteryUsage.accumulate(sum,b,c);assertTrue(BatteryUsage.visibleApp(sum.get("uid:1000")));
+    }
     @Test(expected=IllegalArgumentException.class) public void rejectsUnavailableStats(){BatteryUsage.parse("Permission Denial");}
 }

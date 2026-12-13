@@ -423,7 +423,64 @@ public final class MainActivity extends Activity {
     // raw window origin. Defer restoration until the header/footer have been measured.
     private final class AppsListView extends ListView {
         private boolean restorePending;
-        AppsListView(){super(MainActivity.this);}
+        private final ElasticMotion elastic;
+        private android.view.VelocityTracker velocityTracker;
+        private int releasedVelocity;
+        private float drawOffset;
+        private boolean nativeFling;
+        AppsListView(){
+            super(MainActivity.this);
+            elastic=new ElasticMotion(this,value->{drawOffset=value;invalidate();});
+            setOverScrollMode(View.OVER_SCROLL_NEVER);
+            setOnScrollListener(new AbsListView.OnScrollListener(){
+                @Override public void onScrollStateChanged(AbsListView view,int state){
+                    if(state==SCROLL_STATE_FLING){
+                        nativeFling=true;
+                        elastic.startFling(releasedVelocity);elastic.checkEdge();
+                    }else{
+                        if(nativeFling&&state==SCROLL_STATE_IDLE)elastic.checkEdge();
+                        nativeFling=false;elastic.stopFling();
+                    }
+                }
+                @Override public void onScroll(AbsListView view,int first,int visible,int total){
+                    if(nativeFling)elastic.checkEdge();
+                }
+            });
+        }
+        @Override public boolean dispatchTouchEvent(android.view.MotionEvent event){
+            int action=event.getActionMasked();
+            if(action==android.view.MotionEvent.ACTION_DOWN){
+                recycleVelocity();velocityTracker=android.view.VelocityTracker.obtain();
+                releasedVelocity=0;nativeFling=false;
+            }
+            if(velocityTracker!=null){
+                velocityTracker.addMovement(event);
+                if(action==android.view.MotionEvent.ACTION_UP){
+                    velocityTracker.computeCurrentVelocity(1000,
+                        android.view.ViewConfiguration.get(getContext()).getScaledMaximumFlingVelocity());
+                    releasedVelocity=(int)-velocityTracker.getYVelocity();
+                }else if(action==android.view.MotionEvent.ACTION_POINTER_DOWN||action==android.view.MotionEvent.ACTION_POINTER_UP){
+                    recycleVelocity();releasedVelocity=0;
+                }
+            }
+            boolean handled=elastic.dispatch(event,super::dispatchTouchEvent);
+            if(action==android.view.MotionEvent.ACTION_UP||action==android.view.MotionEvent.ACTION_CANCEL)recycleVelocity();
+            return handled;
+        }
+        private void recycleVelocity(){
+            if(velocityTracker!=null){velocityTracker.recycle();velocityTracker=null;}
+        }
+        @Override public void fling(int velocityY){
+            releasedVelocity=velocityY;super.fling(velocityY);
+        }
+        @Override protected void dispatchDraw(android.graphics.Canvas canvas){
+            if(drawOffset==0){super.dispatchDraw(canvas);return;}
+            int save=canvas.save();canvas.translate(0,drawOffset);
+            super.dispatchDraw(canvas);canvas.restoreToCount(save);
+        }
+        @Override protected void onDetachedFromWindow(){
+            recycleVelocity();elastic.reset();super.onDetachedFromWindow();
+        }
         void restorePosition(){restorePending=true;requestLayout();}
         @Override protected void onMeasure(int widthSpec,int heightSpec){
             super.onMeasure(widthSpec,heightSpec);
@@ -632,7 +689,7 @@ public final class MainActivity extends Activity {
         if(action==AppAccess.DISABLE)explanation+=" Можно отдельно попробовать заморозку, если прошивка её разрешает.";
         TextView details=text(app.label+"\n"+app.pkg+"\n\n"+explanation+"\n\n"+error,14,fg(),false);
         details.setTextIsSelectable(true);pad(details,20);
-        ScrollView scroll=new ScrollView(this);scroll.addView(details);
+        ScrollView scroll=new ElasticScrollView(this,false);scroll.addView(details);
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Не удалось изменить приложение")
             .setView(scroll).setPositiveButton("Закрыть",null)
             .setNeutralButton("Копировать",(d,which)->{
@@ -855,9 +912,12 @@ public final class MainActivity extends Activity {
     }
     private void batteryRows(LinearLayout items,java.util.Map<String,Double> data,String prefix,double total,double hours){
         java.util.ArrayList<java.util.Map.Entry<String,Double>> rows=new java.util.ArrayList<>();
-        for(java.util.Map.Entry<String,Double> e:data.entrySet())if(e.getKey().startsWith(prefix)&&e.getValue()>0)rows.add(e);
+        boolean appRows=prefix.equals("uid:");
+        for(java.util.Map.Entry<String,Double> e:data.entrySet()){
+            if(e.getKey().startsWith(prefix)&&(appRows?BatteryUsage.visibleApp(e.getValue()):e.getValue()>0))rows.add(e);
+        }
         rows.sort((a,b)->Double.compare(b.getValue(),a.getValue()));
-        if(rows.isEmpty()){items.addView(text("Нет данных за выбранный период",13,muted(),false));return;}
+        if(rows.isEmpty()){items.addView(text(appRows?"Пока нет приложений с измеримым расходом":"Нет данных за выбранный период",13,muted(),false));return;}
         for(java.util.Map.Entry<String,Double> e:rows){
             String key=e.getKey().substring(prefix.length());
             double amount=e.getValue(),share=total>0?100*amount/total:0;
@@ -869,17 +929,17 @@ public final class MainActivity extends Activity {
             name.setMaxLines(2);name.setEllipsize(android.text.TextUtils.TruncateAt.END);names.addView(name);
             if(packages.length>1)names.addView(text(packages.length+" пакетов • раскрыть ›",12,muted(),false));
             row.addView(names,new LinearLayout.LayoutParams(0,-2,1));
-            row.addView(text(total>0?batteryNumber(share)+"%":"—",15,accent(),true));item.addView(row);
+            row.addView(text(total>0?(share>0&&share<.1?"<0,1%":batteryNumber(share)+"%"):"—",15,accent(),true));item.addView(row);
             ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
             bar.setMax(1000);bar.setProgress((int)Math.min(1000,Math.max(0,share*10)));bar.setProgressTintList(ColorStateList.valueOf(accent()));
             item.addView(bar,new LinearLayout.LayoutParams(-1,dp(8)));gap(item,3);
-            item.addView(text(batteryNumber(amount)+" мА·ч (оценка)"+(hours>=1d/6?" • "+batteryNumber(amount/hours)+" мА·ч/ч":""),12,muted(),false));
+            item.addView(text(batteryNumber(amount)+" мА·ч (оценка)"+(hours>=1d/6?" • "+(amount/hours<.1?"<0,1":batteryNumber(amount/hours))+" мА·ч/ч":""),12,muted(),false));
             if(prefix.equals("uid:")){
                 String[] states={"fg","bg","fgs","cached"};String[] stateLabels={"Активно","Фон","Фоновая служба (FGS)","Кэш"};
                 java.util.ArrayList<String> stateValues=new java.util.ArrayList<>();
                 for(int n=0;n<states.length;n++){
                     Double value=data.get("state:"+key+":"+states[n]);
-                    if(value!=null&&value>0)stateValues.add(stateLabels[n]+": "+batteryNumber(value)+" мА·ч");
+                    if(value!=null&&BatteryUsage.visibleApp(value))stateValues.add(stateLabels[n]+": "+batteryNumber(value)+" мА·ч");
                 }
                 if(!stateValues.isEmpty())item.addView(text(android.text.TextUtils.join(" • ",stateValues),12,muted(),false));
             }
@@ -968,13 +1028,13 @@ public final class MainActivity extends Activity {
         double uidTotal=0;int appCount=0,componentCount=0;
         for(java.util.Map.Entry<String,Double> e:data.entrySet()){
             if(e.getValue()<=0)continue;
-            if(e.getKey().startsWith("uid:")){uidTotal+=e.getValue();appCount++;}
+            if(e.getKey().startsWith("uid:")){uidTotal+=e.getValue();if(BatteryUsage.visibleApp(e.getValue()))appCount++;}
             else if(e.getKey().startsWith("component:"))componentCount++;
         }
         final double appTotal=total>0?total:uidTotal;
         batteryExpandable(items,"Приложения",appCount+" групп и приложений",content->{
             batteryRows(content,data,"uid:",appTotal,hours);
-            content.addView(text("Расход в фоне и активном режиме показан только при наличии разбивки Android. Общие UID учитываются вместе.",12,muted(),false));
+            content.addView(text("Показаны приложения с расходом от 0,1 мА·ч. Меньшие значения накапливаются и появятся при достижении порога. Расход в фоне и активном режиме доступен при наличии разбивки Android. Общие UID учитываются вместе.",12,muted(),false));
         });
         batteryExpandable(items,"Компоненты устройства",componentCount+" показателей",content->batteryRows(content,data,"component:",total,hours));
         long count=tele.getLong("tempCount",0);
@@ -1073,7 +1133,7 @@ public final class MainActivity extends Activity {
         LinearLayout panel=glassDialogPanel();
         panel.addView(text("Защита устройства",21,fg(),true));gap(panel,5);
         panel.addView(text("Выберите условия для предупреждений",13,muted(),false));gap(panel,14);
-        ScrollView scroll=new ScrollView(this);scroll.setVerticalScrollBarEnabled(false);
+        ScrollView scroll=new ElasticScrollView(this,false);scroll.setVerticalScrollBarEnabled(false);
         LinearLayout items=vertical();scroll.addView(items,new ScrollView.LayoutParams(-1,-2));
         panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));gap(panel,14);
         LinearLayout actions=horizontal();
@@ -1137,9 +1197,8 @@ public final class MainActivity extends Activity {
         panel.addView(text("Выберите данные для плавающего окна",13,muted(),false));
         gap(panel,14);
 
-        ScrollView scroll=new ScrollView(this);
+        ScrollView scroll=new ElasticScrollView(this,false);
         scroll.setVerticalScrollBarEnabled(false);
-        scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
         LinearLayout items=vertical();
         scroll.addView(items,new ScrollView.LayoutParams(-1,-2));
         panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
@@ -1382,9 +1441,8 @@ public final class MainActivity extends Activity {
         LinearLayout panel=glassDialogPanel();
         panel.addView(text("О программе",21,fg(),true));
         gap(panel,14);
-        ScrollView scroll=new ScrollView(this);
+        ScrollView scroll=new ElasticScrollView(this,false);
         scroll.setVerticalScrollBarEnabled(false);
-        scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
         LinearLayout c=vertical();c.setGravity(Gravity.CENTER_HORIZONTAL);
         scroll.addView(c,new ScrollView.LayoutParams(-1,-2));
         panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));

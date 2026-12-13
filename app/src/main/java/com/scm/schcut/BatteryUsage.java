@@ -55,6 +55,11 @@ final class BatteryUsage {
             if(delta>0&&Double.isFinite(delta))sum.merge(e.getKey(),delta,Double::sum);
         }
     }
+    // Retain small deltas, only display accumulated measurable app consumption.
+    static final double MIN_VISIBLE_APP_MAH=0.1d;
+    static boolean visibleApp(double amount){
+        return Double.isFinite(amount)&&amount>=MIN_VISIBLE_APP_MAH-1e-9;
+    }
     static double dischargeWatts(int microamps,int millivolts){
         if(microamps==Integer.MIN_VALUE||microamps>=0||millivolts<=0)return Double.NaN;
         return -(double)microamps*millivolts/1000000000d;

@@ -1178,7 +1178,7 @@ public final class MainActivity extends Activity {
         double averagePower=powerTime>0?tele.getFloat("wattMillis",0)/powerTime:Double.NaN;
         BatteryGraph graph=new BatteryGraph(this,BatteryTelemetry.graphPoints(tele),accent(),muted());
         overview.addView(graph,new LinearLayout.LayoutParams(-1,dp(148)));
-        TextView graphInfo=text("Нажмите на график, чтобы увидеть замер",11,muted(),false);
+        TextView graphInfo=text("Нажмите на график • пунктир — нет точных данных",11,muted(),false);
         overview.addView(graphInfo);graph.setSelectionListener(graphInfo::setText);
         gap(overview,10);
         screenLine(overview,tele,"on","Экран включён");gap(overview,8);
@@ -1193,14 +1193,12 @@ public final class MainActivity extends Activity {
         }
         if(frozen){gap(overview,4);overview.addView(text(active?"Новый цикл после отключения зарядки.":"Новый цикл после включения сбора.",12,muted(),false));}
         batteryExpandable(items,"Приложения","",content->{
-            if(p.contains("error")){content.addView(text("Данные Android: "+p.getString("error","Нет данных"),12,muted(),false));gap(content,6);}
             content.addView(text("Доля расхода • оценка Android",12,muted(),false));gap(content,8);
             LinearLayout appList=vertical();content.addView(appList,new LinearLayout.LayoutParams(-1,-2));
             batteryRows(appList,data,"uid:",total,hours);
             gap(content,5);content.addView(text("Не суммируется с компонентами.",11,muted(),false));
         });
         batteryExpandable(items,"Компоненты смартфона","",content->{
-            if(p.contains("error")){content.addView(text("Данные Android: "+p.getString("error","Нет данных"),12,muted(),false));gap(content,6);}
             content.addView(text("Доля расхода • оценка Android",12,muted(),false));gap(content,8);
             batteryRows(content,data,"component:",total,hours);
             gap(content,5);content.addView(text("Дисплей — отдельный компонент; расход при включённом экране относится ко всему смартфону.",11,muted(),false));
@@ -1210,6 +1208,7 @@ public final class MainActivity extends Activity {
         long count=tele.getLong("tempCount",0);
         double avgTemp=count>0?tele.getLong("tempSum",0)/10d/count:Double.NaN;
         batteryExpandable(items,"Дополнительные показатели","Температура и питание",content->{
+            if(p.contains("error")){content.addView(text("Данные Android: "+p.getString("error","Нет данных"),12,muted(),false));gap(content,8);}
             if(!frozen&&remaining>0){content.addView(text("Осталось примерно: "+batteryDuration(remaining),14,fg(),false));gap(content,8);}
             content.addView(text("Температура батареи",15,fg(),true));gap(content,5);
             if(count>0){

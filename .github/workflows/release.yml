@@ -193,3 +193,5 @@ jobs:
 # Release: battery drain distribution and visible component and application rankings
 
 # Release: compact battery analytics and deduplicated attribution rows
+
+# Release: correct duplicate attribution regression fixture size

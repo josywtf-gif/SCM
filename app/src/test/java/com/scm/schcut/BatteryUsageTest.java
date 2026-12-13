@@ -36,7 +36,7 @@ public class BatteryUsageTest {
         assertEquals(4d,rows.get("component:cpu"),.001);assertEquals(2d,rows.get("component:mobile_radio"),.001);
         assertEquals(5d,rows.get("uid:10123"),.001);assertEquals(6d,rows.get("uid:110123"),.001);
         assertEquals(3d,rows.get("state:10123:fg"),.001);assertEquals(30d,rows.get("total"),.001);
-        assertEquals(11,raw.size());
+        assertEquals(12,raw.size());
     }
     @Test public void actualHourlyRateNeedsTenMinutes(){
         assertTrue(Double.isNaN(BatteryUsage.hourly(1,9000)));

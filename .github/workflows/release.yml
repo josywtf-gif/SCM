@@ -191,3 +191,5 @@ jobs:
 # Release: weekly average drain per unplugged hour with backward-compatible history
 
 # Release: battery drain distribution and visible component and application rankings
+
+# Release: compact battery analytics and deduplicated attribution rows

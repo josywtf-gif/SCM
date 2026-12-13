@@ -955,8 +955,11 @@ public final class MainActivity extends Activity {
         }
     }
     private void batteryBar(LinearLayout parent,double share,int height){
+        batteryBar(parent,share,height,false);
+    }
+    private void batteryBar(LinearLayout parent,double share,int height,boolean split){
         android.widget.FrameLayout track=new android.widget.FrameLayout(this);
-        GradientDrawable background=new GradientDrawable();background.setColor((muted()&0x00ffffff)|0x33000000);
+        GradientDrawable background=new GradientDrawable();background.setColor((muted()&0x00ffffff)|(split&&Double.isFinite(share)?0xAA000000:0x33000000));
         background.setCornerRadius(dp(height)/2f);track.setBackground(background);
         track.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         if(Double.isFinite(share)&&share>0){
@@ -1025,54 +1028,60 @@ public final class MainActivity extends Activity {
             LinearLayout entry=horizontal();entry.setGravity(Gravity.TOP);
             String[] packages=appRows?batteryPackages(key):new String[0];
             View icon=batteryRowIcon(key,packages,appRows);
-            LinearLayout.LayoutParams iconLp=new LinearLayout.LayoutParams(dp(appRows?32:24),dp(appRows?32:24));iconLp.setMargins(0,dp(4),dp(12),0);
+            LinearLayout.LayoutParams iconLp=new LinearLayout.LayoutParams(dp(appRows?26:22),dp(appRows?26:22));iconLp.setMargins(0,dp(2),dp(9),0);
             icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);entry.addView(icon,iconLp);
             LinearLayout item=vertical();entry.addView(item,new LinearLayout.LayoutParams(0,-2,1));
             LinearLayout row=horizontal();
             LinearLayout names=vertical();
             TextView name=text(prefix.equals("uid:")?batteryUidLabel(key,packages):batteryComponent(key),15,fg(),true);
             name.setMaxLines(2);name.setEllipsize(android.text.TextUtils.TruncateAt.END);names.addView(name);
-            if(packages.length>1)names.addView(text(packages.length+" пакетов • раскрыть ›",12,muted(),false));
             row.addView(names,new LinearLayout.LayoutParams(0,-2,1));
             TextView percentage=text(total>0?(share>0&&share<.1?"<0,1%":batteryNumber(share)+"%"):"—",15,fg(),true);
-            percentage.setPadding(dp(8),0,0,0);row.addView(percentage);item.addView(row);gap(item,5);
-            batteryBar(item,total>0?share:Double.NaN,6);gap(item,4);
-            item.addView(text(batterySmallAmount(amount)+" мА·ч (оценка)"+(hours>=1d/6?" • "+batterySmallAmount(amount/hours)+" мА·ч/ч":""),12,muted(),false));
-            if(prefix.equals("uid:")){
-                String[] states={"fg","bg","fgs","cached"};String[] stateLabels={"Активно","Фон","Фоновая служба (FGS)","Кэш"};
-                java.util.ArrayList<String> stateValues=new java.util.ArrayList<>();
-                for(int n=0;n<states.length;n++){
-                    Double value=data.get("state:"+key+":"+states[n]);
-                    if(value!=null&&BatteryUsage.visibleApp(value))stateValues.add(stateLabels[n]+": "+batterySmallAmount(value)+" мА·ч");
-                }
-                if(!stateValues.isEmpty())item.addView(text(android.text.TextUtils.join(" • ",stateValues),12,muted(),false));
-            }
-            if(packages.length>1){
-                LinearLayout details=vertical();details.setVisibility(View.GONE);
-                item.addView(details,new LinearLayout.LayoutParams(-1,-2));
-                String expandedKey="uid:"+key;
-                item.setFocusable(true);item.setOnClickListener(v->{
-                    boolean open=details.getVisibility()!=View.VISIBLE;
-                    if(open&&details.getChildCount()==0){
-                        gap(details,8);
-                        details.addView(text("Общий расход группы. По отдельным пакетам данных нет.",12,muted(),false));gap(details,6);
+            percentage.setPadding(dp(8),0,0,0);row.addView(percentage);
+            TextView arrow=text("›",17,muted(),false);arrow.setPadding(dp(5),0,0,0);row.addView(arrow);
+            item.addView(row);gap(item,3);batteryBar(item,total>0?share:Double.NaN,5);
+            LinearLayout details=vertical();
+            String expandedKey="battery:"+prefix+key;
+            boolean expanded=batteryExpanded.contains(expandedKey);
+            details.setVisibility(expanded?View.VISIBLE:View.GONE);arrow.setRotation(expanded?90:0);
+            item.addView(details,new LinearLayout.LayoutParams(-1,-2));
+            Runnable populate=()->{
+                gap(details,6);
+                details.addView(text(batterySmallAmount(amount)+" мА·ч (оценка)"+(hours>=1d/6?" • "+batterySmallAmount(amount/hours)+" мА·ч/ч":""),12,muted(),false));
+                if(appRows){
+                    String[] states={"fg","bg","fgs","cached"};String[] stateLabels={"Активно","Фон","Фоновая служба (FGS)","Кэш"};
+                    java.util.ArrayList<String> stateValues=new java.util.ArrayList<>();
+                    for(int n=0;n<states.length;n++){
+                        Double value=data.get("state:"+key+":"+states[n]);
+                        if(value!=null&&BatteryUsage.visibleApp(value))stateValues.add(stateLabels[n]+": "+batterySmallAmount(value)+" мА·ч");
+                    }
+                    if(!stateValues.isEmpty())details.addView(text(android.text.TextUtils.join(" • ",stateValues),12,muted(),false));
+                    if(packages.length>1){
+                        gap(details,5);details.addView(text("Общий расход группы; по пакетам данных нет.",12,muted(),false));
                         java.util.ArrayList<String> labels=new java.util.ArrayList<>();
                         for(String pkg:packages)labels.add(batteryPackageLabel(pkg));
                         labels.sort(java.text.Collator.getInstance());
-                        for(String label:labels){details.addView(text(label,13,fg(),false));gap(details,4);}
+                        for(String label:labels)details.addView(text(label,12,fg(),false));
                     }
-                    details.setVisibility(open?View.VISIBLE:View.GONE);
-                    if(open)batteryExpanded.add(expandedKey);else batteryExpanded.remove(expandedKey);
-                });pressMotion(item);
-                if(batteryExpanded.contains(expandedKey))item.performClick();
-            }
-            items.addView(entry,new LinearLayout.LayoutParams(-1,-2));gap(items,13);
+                }
+            };
+            if(expanded)populate.run();
+            entry.setFocusable(true);entry.setOnClickListener(v->{
+                boolean open=details.getVisibility()!=View.VISIBLE;
+                if(open&&details.getChildCount()==0)populate.run();
+                details.setVisibility(open?View.VISIBLE:View.GONE);arrow.setRotation(open?90:0);
+                if(open)batteryExpanded.add(expandedKey);else batteryExpanded.remove(expandedKey);
+            });pressMotion(entry);
+            items.addView(entry,new LinearLayout.LayoutParams(-1,-2));if(index+1<limit)gap(items,9);
         }
         if(appRows&&rows.size()>5){
-            TextView more=button(showAll?"Свернуть список":"Все приложения ("+rows.size()+")",false,()->{
+            gap(items,8);
+            TextView more=text(showAll?"Свернуть":"Все приложения ("+rows.size()+") ›",13,accent(),true);
+            more.setGravity(Gravity.CENTER);more.setMinHeight(dp(40));more.setFocusable(true);
+            more.setOnClickListener(v->{
                 if(showAll)batteryExpanded.remove("allBatteryApps");else batteryExpanded.add("allBatteryApps");
                 items.removeAllViews();batteryRows(items,data,prefix,total,hours);
-            });
+            });pressMotion(more);
             items.addView(more,new LinearLayout.LayoutParams(-1,-2));
         }
     }
@@ -1092,20 +1101,17 @@ public final class MainActivity extends Activity {
         return BatteryUsage.hourly(p.getInt(mode+"Loss",0),p.getLong(mode+"Time",0));
     }
     private void screenLine(LinearLayout parent,SharedPreferences p,String mode,String name){
-        LinearLayout row=horizontal();LinearLayout labels=vertical();
-        labels.addView(text(name,16,fg(),true));gap(labels,3);
-        long time=p.getLong(mode+"Time",0);
-        double mah=BatteryUsage.hourly(p.getLong(mode+"Charge",0)/1000d,p.getLong(mode+"ChargeTime",0));
-        labels.addView(text(batteryDuration(time)+(Double.isFinite(mah)?" • "+batteryNumber(mah)+" мА·ч/ч":""),13,muted(),false));
+        LinearLayout row=horizontal();
+        View dot=new View(this);GradientDrawable dotBg=new GradientDrawable();
+        dotBg.setColor("on".equals(mode)?accent():(muted()&0x00ffffff)|0xAA000000);dotBg.setCornerRadius(dp(5));
+        dot.setBackground(dotBg);dot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams dotLp=new LinearLayout.LayoutParams(dp(9),dp(9));dotLp.setMargins(0,0,dp(8),0);row.addView(dot,dotLp);
+        LinearLayout labels=vertical();labels.addView(text(name,14,fg(),true));
+        long time=p.getLong(mode+"Time",0);int loss=p.getInt(mode+"Loss",0);
+        labels.addView(text(batteryDuration(time)+" • "+batteryRate(screenRate(p,mode)),12,muted(),false));
         row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
-        TextView hourly=text(batteryRate(screenRate(p,mode)),19,accent(),true);
-        hourly.setPadding(dp(8),0,0,0);row.addView(hourly);parent.addView(row);gap(parent,8);
-        int loss=p.getInt(mode+"Loss",0),other=p.getInt(("on".equals(mode)?"off":"on")+"Loss",0);
-        double share=BatteryUsage.screenShare(loss,other);
-        LinearLayout distribution=horizontal();
-        distribution.addView(text(time>0&&loss>=0?"Израсходовано: "+loss+"%":"Израсходовано: —",12,muted(),false),new LinearLayout.LayoutParams(0,-2,1));
-        distribution.addView(text(Double.isFinite(share)?batteryNumber(share)+"% расхода":"—",12,muted(),false));
-        parent.addView(distribution);gap(parent,5);batteryBar(parent,share,9);
+        TextView amount=text(time>0&&loss>=0?"−"+loss+"%":"—",19,fg(),true);
+        amount.setPadding(dp(6),0,0,0);row.addView(amount);parent.addView(row);
     }
     private String previousBatteryPeriod(SharedPreferences p,SharedPreferences telemetry){
         long start=p.getLong("previousStartWall",p.getLong("cycleStartWall",0));
@@ -1146,7 +1152,7 @@ public final class MainActivity extends Activity {
     private void renderBatteryPage(LinearLayout items){
         items.removeAllViews();
         SharedPreferences p=BatteryHistory.snapshot(this),tele=BatteryTelemetry.prefs(this);
-        java.util.Map<String,Double> data=BatteryHistory.decode(p.getString("sum","{}"));
+        java.util.Map<String,Double> data=BatteryUsage.uniqueRows(BatteryHistory.decode(p.getString("sum","{}")));
         double total=data.getOrDefault(BatteryUsage.TOTAL,0d),hours=p.getLong("duration",0)/3600000d;
         boolean active=BatteryMonitorService.active();
         boolean frozen=!active||BatteryMonitorService.paused()||BatteryHistory.awaitingUnplug(this)||p.getBoolean("stopped",false);
@@ -1169,36 +1175,47 @@ public final class MainActivity extends Activity {
         }
         overview.addView(text(valid?start+"% → "+end+"%":"Нет данных",28,accent(),true));gap(overview,4);
         overview.addView(text((frozen?"Время разряда: ":"Время наблюдения: ")+batteryDuration(duration),14,muted(),false));
-        gap(overview,12);
-        BatteryGraph graph=new BatteryGraph(this,BatteryTelemetry.points(tele),accent(),muted());
-        overview.addView(graph,new LinearLayout.LayoutParams(-1,dp(148)));gap(overview,12);
+        gap(overview,10);
         long remaining=Double.isFinite(rate)&&rate>0&&end>=0?(long)(end/rate*3600000d):0;
         long powerTime=tele.getLong("powerTime",0);
         double averagePower=powerTime>0?tele.getFloat("wattMillis",0)/powerTime:Double.NaN;
         LinearLayout metrics=horizontal();batteryMetric(metrics,"Средний расход",batteryRate(rate),true);
         batteryMetric(metrics,"Осталось примерно",!frozen&&remaining>0?batteryDuration(remaining):"—",false);overview.addView(metrics);gap(overview,12);
-        LinearLayout second=horizontal();batteryMetric(second,"Израсходовано",valid?Math.max(0,loss)+"%":"—",false);
-        batteryMetric(second,"Средняя мощность",Double.isFinite(averagePower)?batteryNumber(averagePower)+" Вт":"—",false);overview.addView(second);
-        if(duration<BatteryUsage.MIN_RATE_TIME){gap(overview,8);overview.addView(text("Расход в час доступен после 10 минут наблюдения.",12,muted(),false));}
-        if(frozen){gap(overview,8);overview.addView(text(active?"Новый цикл начнётся после отключения зарядки.":"Новый цикл начнётся после включения сбора.",12,muted(),false));}
-        LinearLayout screen=card(items);screenLine(screen,tele,"on","Экран включён");gap(screen,12);
-        View divider=new View(this);divider.setBackgroundColor(muted());divider.setAlpha(.2f);screen.addView(divider,new LinearLayout.LayoutParams(-1,dp(1)));gap(screen,12);
+        LinearLayout graphDetails=vertical();boolean graphOpen=batteryExpanded.contains("batteryGraph");
+        graphDetails.setVisibility(graphOpen?View.VISIBLE:View.GONE);
+        BatteryGraph graph=new BatteryGraph(this,BatteryTelemetry.points(tele),accent(),muted());
+        graphDetails.addView(graph,new LinearLayout.LayoutParams(-1,dp(120)));gap(graphDetails,8);
+        TextView graphToggle=text(graphOpen?"Скрыть график":"График заряда ›",13,accent(),true);
+        graphToggle.setMinHeight(dp(40));graphToggle.setGravity(Gravity.CENTER_VERTICAL);graphToggle.setFocusable(true);
+        graphToggle.setOnClickListener(v->{
+            boolean open=graphDetails.getVisibility()!=View.VISIBLE;
+            graphDetails.setVisibility(open?View.VISIBLE:View.GONE);
+            graphToggle.setText(open?"Скрыть график":"График заряда ›");
+            if(open)batteryExpanded.add("batteryGraph");else batteryExpanded.remove("batteryGraph");
+        });pressMotion(graphToggle);overview.addView(graphToggle);overview.addView(graphDetails);
+        if(duration<BatteryUsage.MIN_RATE_TIME){gap(overview,4);overview.addView(text("Расход/ч — после 10 мин.",12,muted(),false));}
+        if(frozen){gap(overview,4);overview.addView(text(active?"Новый цикл после отключения зарядки.":"Новый цикл после включения сбора.",12,muted(),false));}
+        LinearLayout screen=card(items);
+        int onLoss=tele.getInt("onLoss",0),offLoss=tele.getInt("offLoss",0);
+        screen.addView(text("Расход заряда по режимам",17,fg(),true));gap(screen,9);
+        batteryBar(screen,BatteryUsage.screenShare(onLoss,offLoss),10,true);gap(screen,10);
+        screenLine(screen,tele,"on","Экран включён");gap(screen,8);
         screenLine(screen,tele,"off","Экран выключен");
         if(tele.getLong("offTime",0)>=1800000&&screenRate(tele,"off")>=3){
             gap(screen,8);screen.addView(text("Повышенный расход при выключенном экране (ориентир от 3%/ч).",12,accent(),false));
         }
-        gap(screen,8);screen.addView(text("Расход всего устройства в каждом режиме, не только дисплея.",12,muted(),false));
+        gap(screen,6);screen.addView(text("Весь смартфон, не только дисплей.",11,muted(),false));
         if(p.contains("error")){items.addView(text("Данные Android: "+p.getString("error","Нет данных"),13,muted(),false));gap(items,8);}
         LinearLayout components=card(items);
         components.addView(text("Компоненты смартфона",18,fg(),true));gap(components,5);
-        components.addView(text("Оценка Android • доля общего расчётного расхода",12,muted(),false));gap(components,14);
+        components.addView(text("Доля расхода • оценка Android",12,muted(),false));gap(components,9);
         batteryRows(components,data,"component:",total,hours);
         LinearLayout apps=card(items);
         apps.addView(text("По программам",18,fg(),true));gap(apps,5);
-        apps.addView(text("Оценка Android • доля общего расчётного расхода",12,muted(),false));gap(apps,14);
+        apps.addView(text("Доля расхода • оценка Android",12,muted(),false));gap(apps,9);
         LinearLayout appList=vertical();apps.addView(appList,new LinearLayout.LayoutParams(-1,-2));
         batteryRows(appList,data,"uid:",total,hours);
-        apps.addView(text("Расход приложений и компонентов пересекается: не складывайте эти показатели.",12,muted(),false));
+        gap(apps,5);apps.addView(text("Не суммируется с компонентами.",11,muted(),false));
         weeklyBatteryCard(items);
         long count=tele.getLong("tempCount",0);
         double avgTemp=count>0?tele.getLong("tempSum",0)/10d/count:Double.NaN;

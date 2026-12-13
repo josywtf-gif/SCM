@@ -23,6 +23,21 @@ public class BatteryUsageTest {
         assertTrue(Double.isNaN(BatteryUsage.screenShare(0,0)));
         assertTrue(Double.isNaN(BatteryUsage.screenShare(8,-1)));
     }
+    @Test public void displayAliasesAreNotAddedTogether(){
+        Map<String,Double> raw=new HashMap<>();
+        raw.put("component:screen",8d);raw.put("component:display",7d);
+        raw.put("component:CPU",4d);raw.put("component:cpu",3d);
+        raw.put("component:mobile radio",2d);raw.put("component:cell",1d);
+        raw.put("uid:u0a123",5d);raw.put("uid:10123",4d);
+        raw.put("state:u0a123:fg",3d);raw.put("state:10123:fg",2d);
+        raw.put("uid:u1a123",6d);raw.put("total",30d);
+        Map<String,Double> rows=BatteryUsage.uniqueRows(raw);
+        assertEquals(7,rows.size());assertEquals(8d,rows.get("component:screen"),.001);
+        assertEquals(4d,rows.get("component:cpu"),.001);assertEquals(2d,rows.get("component:mobile_radio"),.001);
+        assertEquals(5d,rows.get("uid:10123"),.001);assertEquals(6d,rows.get("uid:110123"),.001);
+        assertEquals(3d,rows.get("state:10123:fg"),.001);assertEquals(30d,rows.get("total"),.001);
+        assertEquals(11,raw.size());
+    }
     @Test public void actualHourlyRateNeedsTenMinutes(){
         assertTrue(Double.isNaN(BatteryUsage.hourly(1,9000)));
         assertEquals(12,BatteryUsage.hourly(2,600000),.001);

@@ -55,6 +55,33 @@ final class BatteryUsage {
             if(delta>0&&Double.isFinite(delta))sum.merge(e.getKey(),delta,Double::sum);
         }
     }
+    // Normalize only the display snapshot, not cumulative baselines. If the
+    // same entity appears under two aliases, keep the larger estimate, not their sum.
+    static Map<String,Double> uniqueRows(Map<String,Double> source){
+        Map<String,Double> result=new HashMap<>();
+        for(Map.Entry<String,Double> entry:source.entrySet()){
+            String key=entry.getKey();
+            if(key.startsWith("component:")){
+                String original=key.substring(10),name=original.toLowerCase(Locale.ROOT);
+                switch(name){
+                    case "display":name="screen";break;
+                    case "wi-fi":name="wifi";break;
+                    case "mobile radio":case "cell":name="mobile_radio";break;
+                    case "sensors":name="sensor";break;
+                    case "screen":case "cpu":case "gpu":case "wifi":case "mobile_radio":case "sensor":case "bluetooth":case "gps":case "camera":case "audio":case "video":case "idle":case "wakelock":case "flashlight":case "phone":case "ambient_display":case "system_services":break;
+                    default:name=original;break;
+                }
+                key="component:"+name;
+            }else if(key.startsWith("uid:")){
+                int id=uid(key.substring(4));if(id>=0)key="uid:"+id;
+            }else if(key.startsWith("state:")){
+                int colon=key.lastIndexOf(':');
+                if(colon>6){int id=uid(key.substring(6,colon));if(id>=0)key="state:"+id+key.substring(colon);}
+            }
+            result.merge(key,entry.getValue(),Math::max);
+        }
+        return result;
+    }
     // Every positive reported delta is meaningful; zero and invalid values are excluded.
     static boolean visibleApp(double amount){
         return Double.isFinite(amount)&&amount>0d;

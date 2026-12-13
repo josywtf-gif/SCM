@@ -11,6 +11,7 @@ final class BatteryHistory {
     static synchronized void reset(Context c){
         long next=generation(c)+1;
         prefs(c).edit().clear().putLong("generation",next).apply();
+        BatteryTelemetry.reset(c);
     }
     private static int batteryLevel(Context c){
         Intent i=c.registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
@@ -29,6 +30,7 @@ final class BatteryHistory {
         SharedPreferences.Editor e=p.edit();
         if(observedConnection&&!awaitingUnplug(c)){
             int start=p.getInt("cycleStartLevel",-1),end=batteryLevel(c);
+            BatteryTelemetry.freeze(c,end);
             long startElapsed=p.getLong("cycleStartElapsed",-1),startWall=p.getLong("cycleStartWall",-1);
             long duration=BatteryUsage.sessionDuration(start,end,startElapsed,SystemClock.elapsedRealtime(),startWall,System.currentTimeMillis());
             if(duration>0)e.putInt("previousStart",start).putInt("previousEnd",end).putLong("previousDuration",duration);

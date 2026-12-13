@@ -29,5 +29,13 @@ public class BatteryUsageTest {
         assertEquals(0L,BatteryUsage.sessionDuration(50,10,1000,14401000,10000,30000));
         assertTrue(Double.isNaN(BatteryUsage.hourly(1,60000)));
     }
+    @Test public void actualPowerAndReportedProcessStates(){
+        assertEquals(1.6,BatteryUsage.dischargeWatts(-400000,4000),.001);
+        assertTrue(Double.isNaN(BatteryUsage.dischargeWatts(400000,4000)));
+        Map<String,Double> m=BatteryUsage.parse("Estimated power use (mAh):\nCapacity: 5000, Computed drain: 25\nUID u0a123: 6 fg: 3 bg: 2 fgs: 1 ( cpu=6 )\n");
+        assertEquals(3,m.get("state:u0a123:fg"),.001);
+        assertEquals(2,m.get("state:u0a123:bg"),.001);
+        assertEquals(1,m.get("state:u0a123:fgs"),.001);
+    }
     @Test(expected=IllegalArgumentException.class) public void rejectsUnavailableStats(){BatteryUsage.parse("Permission Denial");}
 }

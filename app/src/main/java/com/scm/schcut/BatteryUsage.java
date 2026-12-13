@@ -9,6 +9,7 @@ final class BatteryUsage {
     private static final String NUM="([0-9]+(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)";
     private static final Pattern HEADER=Pattern.compile("Capacity:\\s*"+NUM+"\\s*,\\s*Computed drain:\\s*"+NUM,Pattern.CASE_INSENSITIVE);
     private static final Pattern UID=Pattern.compile("^uid\\s+(\\S+):\\s*"+NUM,Pattern.CASE_INSENSITIVE);
+    private static final Pattern UID_STATE=Pattern.compile("(?:^|\\s)(fg|bg|fgs|cached):\\s*"+NUM+"(?=\\s|$)");
     private static final Pattern COMPONENT=Pattern.compile("^([^:]+):\\s*"+NUM+"(?:\\s|$)");
     static Map<String,Double> parse(String dump){
         Map<String,Double> out=new HashMap<>();
@@ -21,7 +22,13 @@ final class BatteryUsage {
             if(h.find()){out.put(CAPACITY,Double.parseDouble(h.group(1)));out.put(TOTAL,Double.parseDouble(h.group(2)));continue;}
             if(line.isEmpty()){if(out.containsKey(TOTAL))break;continue;}
             Matcher u=UID.matcher(line);
-            if(u.find()){users=true;out.put("uid:"+u.group(1),Double.parseDouble(u.group(2)));continue;}
+            if(u.find()){
+                users=true;String id=u.group(1);out.put("uid:"+id,Double.parseDouble(u.group(2)));
+                String suffix=line.substring(u.end());int details=suffix.indexOf('(');if(details>=0)suffix=suffix.substring(0,details);
+                Matcher state=UID_STATE.matcher(suffix);
+                while(state.find())out.put("state:"+id+":"+state.group(1),Double.parseDouble(state.group(2)));
+                continue;
+            }
             if(line.startsWith("User ")) {users=true;continue;}
             if(users||line.equals("Global"))continue;
             Matcher c=COMPONENT.matcher(line);
@@ -43,9 +50,14 @@ final class BatteryUsage {
         if(restarted(before,now))return;
         for(Map.Entry<String,Double> e:now.entrySet()){
             if(CAPACITY.equals(e.getKey()))continue;
+            if(e.getKey().startsWith("state:")&&!before.containsKey(e.getKey())&&before.containsKey("uid:"+e.getKey().substring(6,e.getKey().lastIndexOf(':'))))continue;
             double delta=e.getValue()-before.getOrDefault(e.getKey(),0d);
             if(delta>0&&Double.isFinite(delta))sum.merge(e.getKey(),delta,Double::sum);
         }
+    }
+    static double dischargeWatts(int microamps,int millivolts){
+        if(microamps==Integer.MIN_VALUE||microamps>=0||millivolts<=0)return Double.NaN;
+        return -(double)microamps*millivolts/1000000000d;
     }
     static final long MIN_RATE_TIME=600000;
     // Do not turn short, quantized battery observations into hourly forecasts.

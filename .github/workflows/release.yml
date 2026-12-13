@@ -159,3 +159,5 @@ jobs:
 # Release: compact expandable battery statistics, discharge-only collection and measured hourly rate
 
 # Release: show frozen previous discharge summary during charging
+
+# Release: dedicated battery statistics tab, discharge graph and event-driven telemetry

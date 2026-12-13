@@ -171,3 +171,5 @@ jobs:
 # Release: continuous inertial scrolling with velocity-driven elastic spring
 
 # Release: automatic statistics refresh and cleaner battery screen
+
+# Release: display the recorded discharge time range while charging

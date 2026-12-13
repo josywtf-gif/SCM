@@ -32,8 +32,10 @@ final class BatteryHistory {
             int start=p.getInt("cycleStartLevel",-1),end=batteryLevel(c);
             BatteryTelemetry.freeze(c,end);
             long startElapsed=p.getLong("cycleStartElapsed",-1),startWall=p.getLong("cycleStartWall",-1);
-            long duration=BatteryUsage.sessionDuration(start,end,startElapsed,SystemClock.elapsedRealtime(),startWall,System.currentTimeMillis());
-            if(duration>0)e.putInt("previousStart",start).putInt("previousEnd",end).putLong("previousDuration",duration);
+            long endWall=System.currentTimeMillis(),endElapsed=SystemClock.elapsedRealtime();
+            long duration=BatteryUsage.sessionDuration(start,end,startElapsed,endElapsed,startWall,endWall);
+            if(duration>0)e.putInt("previousStart",start).putInt("previousEnd",end).putLong("previousDuration",duration)
+                .putLong("previousStartWall",startWall).putLong("previousEndWall",endWall);
         }
         e.putLong("generation",generation(c)+1).putBoolean("awaitUnplug",true)
             .remove("baseline").remove("sampleElapsed").remove("sampleWall").remove("error").apply();

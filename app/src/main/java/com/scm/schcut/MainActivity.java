@@ -1024,6 +1024,22 @@ public final class MainActivity extends Activity {
         row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
         row.addView(text(batteryRate(screenRate(p,mode)),19,accent(),true));parent.addView(row);
     }
+    private String previousBatteryPeriod(SharedPreferences p,SharedPreferences telemetry){
+        long start=p.getLong("previousStartWall",p.getLong("cycleStartWall",0));
+        long end=p.getLong("previousEndWall",0);
+        // Older versions saved the final telemetry timestamp, but not the explicit end.
+        if(end<=0)end=telemetry.getLong("updatedWall",0);
+        if(p.getLong("previousDuration",0)<=0||start<=0||end<start)return "";
+        java.util.Date from=new java.util.Date(start),to=new java.util.Date(end);
+        java.text.DateFormat time=android.text.format.DateFormat.getTimeFormat(this);
+        java.text.DateFormat date=android.text.format.DateFormat.getDateFormat(this);
+        java.util.Calendar a=java.util.Calendar.getInstance(),b=java.util.Calendar.getInstance();
+        a.setTime(from);b.setTime(to);
+        boolean same=a.get(java.util.Calendar.YEAR)==b.get(java.util.Calendar.YEAR)&&
+            a.get(java.util.Calendar.DAY_OF_YEAR)==b.get(java.util.Calendar.DAY_OF_YEAR);
+        return same?date.format(from)+" • "+time.format(from)+" – "+time.format(to):
+            date.format(from)+" "+time.format(from)+" – "+date.format(to)+" "+time.format(to);
+    }
     private void renderBatteryPage(LinearLayout items){
         items.removeAllViews();
         SharedPreferences p=BatteryHistory.snapshot(this),tele=BatteryTelemetry.prefs(this);
@@ -1040,9 +1056,10 @@ public final class MainActivity extends Activity {
         LinearLayout overview=card(items);
         if(paused){overview.addView(text("Прошлые показатели",16,fg(),true));gap(overview,5);}
         long updated=Math.max(p.getLong("updated",0),tele.getLong("updatedWall",0));
-        if(updated>0){
-            String time=android.text.format.DateFormat.getTimeFormat(this).format(new java.util.Date(updated));
-            TextView stamp=text("Обновлено в "+time,11,muted(),false);
+        String stampText=paused?previousBatteryPeriod(p,tele):updated>0?
+            "Обновлено в "+android.text.format.DateFormat.getTimeFormat(this).format(new java.util.Date(updated)):"";
+        if(!stampText.isEmpty()){
+            TextView stamp=text(stampText,11,muted(),false);
             stamp.setGravity(Gravity.END);overview.addView(stamp,new LinearLayout.LayoutParams(-1,-2));gap(overview,4);
         }
         overview.addView(text(valid?start+"% → "+end+"%":"Нет данных",28,accent(),true));gap(overview,4);

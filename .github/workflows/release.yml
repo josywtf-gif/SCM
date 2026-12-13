@@ -175,3 +175,5 @@ jobs:
 # Release: display the recorded discharge time range while charging
 
 # Release: rename battery tab and settings section
+
+# Release: remove manual battery statistics reset from settings

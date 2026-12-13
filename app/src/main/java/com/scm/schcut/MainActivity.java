@@ -1116,21 +1116,6 @@ public final class MainActivity extends Activity {
             if(total>0)content.addView(text("Оценка Android: "+batteryNumber(total)+" мА·ч",13,muted(),false));
         });
     }
-    private void batteryStatsSettings(){
-        LinearLayout section=card(body);section.addView(text("Батарея",19,fg(),true));gap(section,10);
-        LinearLayout row=horizontal();
-        LinearLayout labels=vertical();labels.addView(text("Статистика батареи",15,fg(),true));
-        labels.addView(text("Очистить накопленные данные SCM",12,muted(),false));
-        row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
-        row.addView(button("Сбросить",false,()->{
-            AlertDialog confirm=new AlertDialog.Builder(this).setTitle("Сбросить статистику?")
-                .setMessage("Все накопленные данные SCM будут удалены. Если сбор включён, он начнётся заново. Системная статистика Android не изменится.")
-                .setNegativeButton("Отмена",null).setPositiveButton("Сбросить",(d,w)->{
-                    BatteryMonitorService.reset(this);toast("Статистика сброшена");render();
-                }).create();showAnimatedDialog(confirm);
-        }),new LinearLayout.LayoutParams(-2,-2));
-        section.addView(row);
-    }
     private void enableProtection(){
         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){
             requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},PROTECTION_NOTIFICATION_REQUEST);
@@ -1423,7 +1408,6 @@ public final class MainActivity extends Activity {
             showSystem.setTrackTintList(ColorStateList.valueOf(checked?accent():muted()));
         });
         row.addView(showSystem);appsSettings.addView(row);
-        batteryStatsSettings();
     }
     private void settingsFooter(LinearLayout parent){
         LinearLayout foot=vertical();

@@ -71,15 +71,6 @@ public final class BatteryMonitorService extends Service {
             service.sample();
         }else if(BatteryTelemetry.capture(service,false))state(service);
     }
-    static void reset(Context c){
-        boolean wasPaused=BatteryHistory.awaitingUnplug(c);
-        BatteryHistory.reset(c);
-        if(instance!=null&&instance.running){
-            if(instance.powered)BatteryHistory.pauseForPower(c);
-            else{BatteryHistory.beginDischarge(c);BatteryTelemetry.capture(c,true);instance.refreshPending=true;instance.sample();}
-        }else if(wasPaused)BatteryHistory.pauseForPower(c);
-        state(c);
-    }
     private static void state(Context c){c.sendBroadcast(new Intent(STATE_CHANGED).setPackage(c.getPackageName()));}
     @Override public void onCreate(){super.onCreate();instance=this;}
     @Override public IBinder onBind(Intent intent){return null;}

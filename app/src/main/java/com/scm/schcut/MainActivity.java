@@ -45,6 +45,8 @@ public final class MainActivity extends Activity {
     private android.app.Dialog aboutDialog;
     private LinearLayout batteryPageItems;
     private TextView batteryPageStatus;
+    private ElasticScrollView batteryPageScroll;
+    private final Runnable batteryPageRefresh=()->updateBatteryPage();
     private Switch batteryPageSwitch;
     private final java.util.Set<String> batteryExpanded=new java.util.HashSet<>();
     private long batteryPageGeneration=-1;
@@ -71,7 +73,7 @@ public final class MainActivity extends Activity {
         @Override public void onReceive(android.content.Context context,Intent intent){
             if(!resumed||isDestroyed())return;
             if(BatteryMonitorService.STATE_CHANGED.equals(intent.getAction())){
-                if(page==PAGE_STATS)updateBatteryPage();
+                if(page==PAGE_STATS)requestBatteryPageUpdate();
             }else if(page==PAGE_SHORTCUTS)render();
         }
     };
@@ -137,7 +139,8 @@ public final class MainActivity extends Activity {
             if(ProtectionService.configureDnd(this))toast("Исключение для предупреждений включено");
             else toast("Исключение не включено. Проверьте настройки предупреждений защиты.");
         }
-        if(root!=null&&page!=PAGE_APPS) render();
+        if(page==PAGE_STATS&&batteryPageItems!=null){requestBatteryPageUpdate();BatteryMonitorService.onStatisticsVisible();}
+        else if(root!=null&&page!=PAGE_APPS) render();
         if(page==PAGE_APPS&&!appsLoading)refreshApps();
         root.post(()->{if(resumed){
             maybePromptPermissions();syncTile();syncMonitor();
@@ -146,7 +149,7 @@ public final class MainActivity extends Activity {
             }
         }});
     }
-    @Override protected void onPause() { resumed=false; if(waves!=null) waves.setRunning(false); super.onPause(); }
+    @Override protected void onPause() { if(batteryPageScroll!=null)batteryPageScroll.removeCallbacks(batteryPageRefresh);resumed=false; if(waves!=null) waves.setRunning(false); super.onPause(); }
     @Override protected void onStop() {
         if(!externalPermission && !promptInFlight && !permissionDialog) {
             shizukuAsked=false; installAsked=false;
@@ -262,6 +265,7 @@ public final class MainActivity extends Activity {
             }
         }
         page=next;render();
+        if(page==PAGE_STATS)BatteryMonitorService.onStatisticsVisible();
     }
     private void heading(LinearLayout parent,String title,String subtitle){
         LinearLayout row=horizontal();
@@ -322,7 +326,8 @@ public final class MainActivity extends Activity {
         if(isFinishing()||isDestroyed()) return;
         final boolean pageChanged=renderedPage!=page;
         rememberAppsPosition();
-        appsList=null;batteryPageItems=null;batteryPageStatus=null;batteryPageSwitch=null;
+        if(batteryPageScroll!=null)batteryPageScroll.removeCallbacks(batteryPageRefresh);
+        appsList=null;batteryPageItems=null;batteryPageStatus=null;batteryPageSwitch=null;batteryPageScroll=null;
         renderedPage=page;
         if(root!=null) root.setBackground(null);
         root=vertical();if(waves==null) waves=new WaveBackground(dark,getResources().getDisplayMetrics().density);
@@ -356,7 +361,8 @@ public final class MainActivity extends Activity {
             appsList.setVerticalScrollBarEnabled(false);
             scroll=appsList;
         }else{
-            ScrollView content=new ElasticScrollView(this);content.addView(body);scroll=content;
+            ElasticScrollView content=new ElasticScrollView(this);content.addView(body);scroll=content;
+            if(page==PAGE_STATS)batteryPageScroll=content;
         }
         scroll.setClipToPadding(false);scroll.setClipChildren(true);
         FrameLayout stage=new FrameLayout(this){
@@ -856,6 +862,11 @@ public final class MainActivity extends Activity {
         batteryPageItems=vertical();body.addView(batteryPageItems,new LinearLayout.LayoutParams(-1,-2));
         updateBatteryPage();
     }
+    private void requestBatteryPageUpdate(){
+        if(page!=PAGE_STATS||batteryPageScroll==null)return;
+        batteryPageScroll.removeCallbacks(batteryPageRefresh);
+        updateBatteryPage();
+    }
     private void updateBatteryPage(){
         if(page!=PAGE_STATS||batteryPageItems==null||batteryPageSwitch==null)return;
         boolean active=BatteryMonitorService.active(),paused=BatteryMonitorService.paused();
@@ -863,7 +874,15 @@ public final class MainActivity extends Activity {
         batteryPageSwitch.setTrackTintList(ColorStateList.valueOf(active?accent():muted()));
         batteryPageStatus.setText(active?(paused?"Зарядка • сбор приостановлен":"Сбор включён"):"Сбор выключен");
         long generation=BatteryHistory.generation(this);
-        if(batteryPageGeneration!=generation){batteryExpanded.clear();batteryPageGeneration=generation;}
+        boolean newCycle=batteryPageGeneration!=generation;
+        if(!newCycle&&batteryPageScroll!=null&&batteryPageScroll.isMoving()){
+            batteryPageScroll.removeCallbacks(batteryPageRefresh);
+            batteryPageScroll.postDelayed(batteryPageRefresh,200);
+            return;
+        }
+        if(newCycle){batteryExpanded.clear();batteryPageGeneration=generation;}
+        // Update the contents in the existing scroll container, preserving the
+        // expanded section keys and normal scroll position. No full screen render.
         renderBatteryPage(batteryPageItems);
     }
     private String batterySmallAmount(double v){return v>0&&v<.1?"<0,1":batteryNumber(v);}
@@ -1020,6 +1039,12 @@ public final class MainActivity extends Activity {
         double rate=valid?BatteryUsage.hourly(loss,duration):Double.NaN;
         LinearLayout overview=card(items);
         if(paused){overview.addView(text("Прошлые показатели",16,fg(),true));gap(overview,5);}
+        long updated=Math.max(p.getLong("updated",0),tele.getLong("updatedWall",0));
+        if(updated>0){
+            String time=android.text.format.DateFormat.getTimeFormat(this).format(new java.util.Date(updated));
+            TextView stamp=text("Обновлено в "+time,11,muted(),false);
+            stamp.setGravity(Gravity.END);overview.addView(stamp,new LinearLayout.LayoutParams(-1,-2));gap(overview,4);
+        }
         overview.addView(text(valid?start+"% → "+end+"%":"Нет данных",28,accent(),true));gap(overview,4);
         overview.addView(text((paused?"Время разряда: ":"Время наблюдения: ")+batteryDuration(duration),14,muted(),false));
         gap(overview,12);
@@ -1050,7 +1075,7 @@ public final class MainActivity extends Activity {
         final double appTotal=total>0?total:uidTotal;
         batteryExpandable(items,"Приложения",appCount+" групп и приложений",content->{
             batteryRows(content,data,"uid:",appTotal,hours);
-            content.addView(text("Показаны все приложения с положительным расходом по данным Android. Малые значения отображаются как <0,1; нулевые скрыты. Расход в фоне и активном режиме доступен при наличии разбивки Android. Общие UID учитываются вместе.",12,muted(),false));
+
         });
         batteryExpandable(items,"Компоненты устройства",componentCount+" показателей",content->batteryRows(content,data,"component:",total,hours));
         long count=tele.getLong("tempCount",0);
@@ -1073,8 +1098,6 @@ public final class MainActivity extends Activity {
             if(Double.isFinite(mahRate))content.addView(text("Средний разряд: "+batteryNumber(mahRate)+" мА·ч/ч",14,fg(),false));
             if(total>0)content.addView(text("Оценка Android: "+batteryNumber(total)+" мА·ч",13,muted(),false));
         });
-        if(BatteryMonitorService.active()&&!paused)addButton(items,"Обновить приложения",false,()->BatteryMonitorService.refresh());
-        gap(items,8);items.addView(text("Прогноз зависит от текущего характера использования. Расход приложений — оценка Android; компоненты могут пересекаться. Мощность и температура основаны на доступных замерах.",12,muted(),false));
     }
     private void batteryStatsSettings(){
         LinearLayout section=card(body);section.addView(text("Статистика",19,fg(),true));gap(section,10);

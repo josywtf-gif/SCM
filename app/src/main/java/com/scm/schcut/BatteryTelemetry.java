@@ -23,7 +23,7 @@ final class BatteryTelemetry {
         String key=p.getBoolean("lastOn",false)?"on":"off";
         SharedPreferences.Editor e=p.edit().putLong(key+"Time",p.getLong(key+"Time",0)+now-last)
             .putInt(key+"Loss",p.getInt(key+"Loss",0)+oldLevel-level)
-            .putInt("level",level).putLong("time",now);
+            .putInt("level",level).putLong("time",now).putLong("updatedWall",System.currentTimeMillis());
         JSONArray graph=points(p);
         graph.put(new JSONArray().put(now).put(level));
         e.putString("points",graph.toString()).apply();
@@ -31,17 +31,17 @@ final class BatteryTelemetry {
     static JSONArray points(SharedPreferences p){
         try{return new JSONArray(p.getString("points","[]"));}catch(JSONException e){return new JSONArray();}
     }
-    static void capture(Context c,boolean force){
+    static boolean capture(Context c,boolean force){
         Intent i=c.registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
-        if(i==null||i.getIntExtra(BatteryManager.EXTRA_PLUGGED,0)!=0)return;
+        if(i==null||i.getIntExtra(BatteryManager.EXTRA_PLUGGED,0)!=0)return false;
         SharedPreferences p=prefs(c);
         long now=SystemClock.elapsedRealtime(),last=p.getLong("lastTime",-1);
         int level=MonitorOptions.batteryPercent(i.getIntExtra(BatteryManager.EXTRA_LEVEL,-1),i.getIntExtra(BatteryManager.EXTRA_SCALE,-1));
-        if(level<0||level>100)return;
+        if(level<0||level>100)return false;
         PowerManager pm=c.getSystemService(PowerManager.class);
         boolean on=pm!=null&&pm.isInteractive(),oldOn=p.getBoolean("lastOn",on);
         int oldLevel=p.getInt("lastLevel",-1);
-        if(!force&&last>=0&&now-last<60000&&oldLevel==level&&on==oldOn)return;
+        if(!force&&last>=0&&now-last<60000&&oldLevel==level&&on==oldOn)return false;
         BatteryManager bm=c.getSystemService(BatteryManager.class);
         int charge=bm==null?Integer.MIN_VALUE:bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER);
         int current=bm==null?Integer.MIN_VALUE:bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);
@@ -88,9 +88,10 @@ final class BatteryTelemetry {
             }
         }catch(JSONException ignored){}
         if(!p.contains("startLevel"))e.putInt("startLevel",level).putLong("startTime",now);
-        e.putLong("bootOffset",System.currentTimeMillis()-now).putInt("charge",charge)
+        e.putLong("bootOffset",System.currentTimeMillis()-now).putLong("updatedWall",System.currentTimeMillis()).putInt("charge",charge)
             .putInt("level",level).putLong("time",now).putLong("lastTime",now).putInt("lastLevel",level)
             .putInt("lastCharge",charge).putBoolean("lastOn",on).putFloat("lastPower",(float)power)
             .putInt("current",current).putInt("voltage",voltage).apply();
+        return true;
     }
 }

@@ -32,6 +32,7 @@ final class ElasticMotion {
         scroller=new OverScroller(host.getContext());
     }
     private void set(float value){offset=value;output.set(value);}
+    boolean isMoving(){return tracking||dragging||flinging||springing;}
     void reset(){
         host.removeCallbacks(frame);scroller.forceFinished(true);
         flinging=springing=dragging=tracking=false;pull=dragVelocity=0;set(0);

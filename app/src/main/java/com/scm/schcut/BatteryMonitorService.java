@@ -20,14 +20,14 @@ public final class BatteryMonitorService extends Service {
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private boolean running,busy,stopping,refreshPending,registered;
     private volatile boolean powered;
+    private long lastAttempt=-1;
     private final BroadcastReceiver powerReceiver=new BroadcastReceiver(){
         @Override public void onReceive(Context c,Intent i){
             if(Intent.ACTION_POWER_CONNECTED.equals(i.getAction()))changePower(true);
             else if(Intent.ACTION_POWER_DISCONNECTED.equals(i.getAction()))changePower(false);
             else if(running&&!powered&&!stopping){
                 boolean screen=Intent.ACTION_SCREEN_ON.equals(i.getAction())||Intent.ACTION_SCREEN_OFF.equals(i.getAction());
-                BatteryTelemetry.capture(BatteryMonitorService.this,screen);
-                if(screen)state(BatteryMonitorService.this);
+                if(BatteryTelemetry.capture(BatteryMonitorService.this,screen))state(BatteryMonitorService.this);
             }
         }
     };
@@ -59,7 +59,18 @@ public final class BatteryMonitorService extends Service {
         if(instance!=null&&instance.running){instance.finish();return;}
         starting=false;c.stopService(new Intent(c,BatteryMonitorService.class));BatteryHistory.breakInterval(c);state(c);
     }
-    static void refresh(){if(instance!=null&&instance.running&&!instance.stopping)instance.sample();}
+    // Opening the tab refreshes lightweight data, but never restarts the expensive
+    // five-minute BatteryStats interval just because the user changes pages.
+    static void onStatisticsVisible(){
+        BatteryMonitorService service=instance;
+        if(service==null||!service.running||service.stopping)return;
+        if(service.readPower()!=service.powered){service.changePower(!service.powered);return;}
+        if(service.powered)return;
+        long now=SystemClock.elapsedRealtime();
+        if(!service.busy&&(service.lastAttempt<0||now-service.lastAttempt>=INTERVAL)){
+            service.sample();
+        }else if(BatteryTelemetry.capture(service,false))state(service);
+    }
     static void reset(Context c){
         boolean wasPaused=BatteryHistory.awaitingUnplug(c);
         BatteryHistory.reset(c);
@@ -112,7 +123,7 @@ public final class BatteryMonitorService extends Service {
         if(readPower()!=powered){changePower(!powered);return;}
         if(powered)return;
         BatteryTelemetry.capture(this,true);
-        main.removeCallbacks(tick);busy=true;refreshPending=false;
+        main.removeCallbacks(tick);busy=true;refreshPending=false;lastAttempt=SystemClock.elapsedRealtime();
         long generation=BatteryHistory.generation(this);
         worker.execute(()->{
             java.util.Map<String,Double> result=null;String error=null;

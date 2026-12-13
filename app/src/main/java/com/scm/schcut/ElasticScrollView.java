@@ -15,6 +15,7 @@ final class ElasticScrollView extends ScrollView {
             pixels->{int before=getScrollY();scrollBy(0,pixels);return getScrollY()-before;});
         setOverScrollMode(OVER_SCROLL_NEVER);setFillViewport(fill);
     }
+    boolean isMoving(){return motion!=null&&motion.isMoving();}
     @Override public boolean dispatchTouchEvent(MotionEvent event){
         if(getChildAt(0)==null)return super.dispatchTouchEvent(event);
         boolean handled=motion.dispatch(event,super::dispatchTouchEvent);

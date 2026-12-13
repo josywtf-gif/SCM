@@ -21,15 +21,44 @@ final class BatteryTelemetry {
         int oldLevel=p.getInt("lastLevel",-1);
         if(last<0||now<last||oldLevel<0||level<0||level>100)return;
         String key=p.getBoolean("lastOn",false)?"on":"off";
+        long on=p.getLong("onTime",0)+("on".equals(key)?now-last:0);
+        long off=p.getLong("offTime",0)+("off".equals(key)?now-last:0);
         SharedPreferences.Editor e=p.edit().putLong(key+"Time",p.getLong(key+"Time",0)+now-last)
             .putInt(key+"Loss",p.getInt(key+"Loss",0)+oldLevel-level)
             .putInt("level",level).putLong("time",now).putLong("updatedWall",System.currentTimeMillis());
         JSONArray graph=points(p);
-        graph.put(new JSONArray().put(now).put(level));
+        graph=appendPoint(graph,now,level,on,off);
         e.putString("points",graph.toString()).apply();
     }
     static JSONArray points(SharedPreferences p){
         try{return new JSONArray(p.getString("points","[]"));}catch(JSONException e){return new JSONArray();}
+    }
+    // Cumulative observed screen times allow exact interval classification even
+    // after downsampling; a mixed or unobserved interval is never guessed.
+    private static JSONArray point(long time,int level,long on,long off){
+        return new JSONArray().put(time).put(level).put(on).put(off);
+    }
+    private static JSONArray appendPoint(JSONArray graph,long time,int level,long on,long off){
+        JSONArray tail=graph.optJSONArray(graph.length()-1);
+        if(tail!=null&&tail.optLong(0)>time)graph=new JSONArray();
+        graph.put(point(time,level,on,off));
+        if(graph.length()<=288)return graph;
+        JSONArray reduced=new JSONArray();
+        for(int n=0;n<graph.length()-1;n+=2){
+            JSONArray entry=graph.optJSONArray(n);if(entry!=null)reduced.put(entry);
+        }
+        reduced.put(graph.optJSONArray(graph.length()-1));
+        return reduced;
+    }
+    static JSONArray graphPoints(SharedPreferences p){
+        JSONArray graph=points(p);
+        long time=p.getLong("time",-1);
+        int level=p.getInt("level",-1);
+        JSONArray tail=graph.optJSONArray(graph.length()-1);
+        if(time>=0&&level>=0&&level<=100&&(tail==null||time>tail.optLong(0))){
+            graph=appendPoint(graph,time,level,p.getLong("onTime",0),p.getLong("offTime",0));
+        }
+        return graph;
     }
     static boolean capture(Context c,boolean force){
         Intent i=c.registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
@@ -49,7 +78,9 @@ final class BatteryTelemetry {
         double power=BatteryUsage.dischargeWatts(current,voltage);
         SharedPreferences.Editor e=p.edit();
         long dt=now-last;
+        long onTotal=p.getLong("onTime",0),offTotal=p.getLong("offTime",0);
         if(last>=0&&dt>0&&oldLevel>=0){
+            if(oldOn)onTotal+=dt;else offTotal+=dt;
             String key=oldOn?"on":"off";
             e.putLong(key+"Time",p.getLong(key+"Time",0)+dt);
             e.putInt(key+"Loss",p.getInt(key+"Loss",0)+oldLevel-level);
@@ -73,20 +104,11 @@ final class BatteryTelemetry {
         }
         if(Double.isFinite(power))e.putFloat("peakPower",Math.max((float)power,p.getFloat("peakPower",0)));
         JSONArray graph=points(p);
-        try{
-            JSONArray tail=graph.optJSONArray(graph.length()-1);
-            if(tail==null||tail.optInt(1,-1)!=level||now-tail.optLong(0,now)>=300000){
-                graph.put(new JSONArray().put(now).put(level));
-                if(graph.length()>288){
-                    JSONArray reduced=new JSONArray();
-                    for(int n=0;n<graph.length()-1;n+=2)reduced.put(graph.getJSONArray(n));
-                    if((graph.length()-1)%2!=0||reduced.length()==0||reduced.optJSONArray(reduced.length()-1).optLong(0)!=now)
-                        reduced.put(graph.getJSONArray(graph.length()-1));
-                    graph=reduced;
-                }
-                e.putString("points",graph.toString());
-            }
-        }catch(JSONException ignored){}
+        JSONArray tail=graph.optJSONArray(graph.length()-1);
+        if(tail==null||tail.length()<4||tail.optInt(1,-1)!=level||on!=oldOn||last<0||now-tail.optLong(0,now)>=300000){
+            graph=appendPoint(graph,now,level,onTotal,offTotal);
+            e.putString("points",graph.toString());
+        }
         if(!p.contains("startLevel"))e.putInt("startLevel",level).putLong("startTime",now);
         e.putLong("bootOffset",System.currentTimeMillis()-now).putLong("updatedWall",System.currentTimeMillis()).putInt("charge",charge)
             .putInt("level",level).putLong("time",now).putLong("lastTime",now).putInt("lastLevel",level)

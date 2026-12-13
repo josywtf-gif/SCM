@@ -11,6 +11,7 @@ public final class ProtectionService extends Service {
     private static final String STOP="com.scm.schcut.PROTECTION_STOP", STATUS_CHANNEL="scm_protection_status_high";
     static final String ALERT_CHANNEL="scm_protection_alert";
     private static final int STATUS=820,HOT_NOTICE=821,LOW_NOTICE=822;
+    private final OngoingNotifications.Keeper notices=new OngoingNotifications.Keeper(this);
     private static boolean active,starting;
     private static final Handler MAIN=new Handler(Looper.getMainLooper());
     private static Runnable watchdog;
@@ -96,10 +97,10 @@ public final class ProtectionService extends Service {
         try{
             channels(this);
             PendingIntent off=PendingIntent.getService(this,823,new Intent(this,ProtectionService.class).setAction(STOP),PendingIntent.FLAG_IMMUTABLE);
-            Notification n=OngoingNotifications.status(this,STATUS_CHANNEL).setSmallIcon(R.drawable.ic_protection)
+            Notification n=notices.keep(STATUS,OngoingNotifications.status(this,STATUS_CHANNEL).setSmallIcon(R.drawable.ic_protection)
                 .setContentTitle("Защита устройства включена").setContentText("Контроль температуры и заряда батареи")
                 .setContentIntent(open())
-                .addAction(new Notification.Action.Builder(R.drawable.ic_protection,"Выключить",off).build()).build();
+                .addAction(new Notification.Action.Builder(R.drawable.ic_protection,"Выключить",off).build()));
             if(Build.VERSION.SDK_INT>=34)startForeground(STATUS,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
             else startForeground(STATUS,n);
             if(!starting||!alertsAvailable(this)){stop(this);return START_NOT_STICKY;}
@@ -130,19 +131,20 @@ public final class ProtectionService extends Service {
         NotificationManager nm=getSystemService(NotificationManager.class);
         if(nextHot&&!hot)alert(HOT_NOTICE,"Перегрев батареи",
             String.format(java.util.Locale.ROOT,"Температура %.1f °C. Прекратите тяжёлую нагрузку и дайте телефону остыть.",temp/10.0));
-        else if(!nextHot&&hot)nm.cancel(HOT_NOTICE);
+        else if(!nextHot&&hot){notices.forget(HOT_NOTICE);nm.cancel(HOT_NOTICE);}
         if(nextLow&&!low)alert(LOW_NOTICE,"Батарея разряжена","Осталось "+percent+"%. Подключите зарядное устройство.");
-        else if(!nextLow&&low)nm.cancel(LOW_NOTICE);
+        else if(!nextLow&&low){notices.forget(LOW_NOTICE);nm.cancel(LOW_NOTICE);}
         hot=nextHot;low=nextLow;
     }
     private void alert(int id,String title,String message){
-        getSystemService(NotificationManager.class).notify(id,new Notification.Builder(this,ALERT_CHANNEL)
+        getSystemService(NotificationManager.class).notify(id,notices.keep(id,new Notification.Builder(this,ALERT_CHANNEL)
             .setSmallIcon(R.drawable.ic_protection).setContentTitle(title).setContentText(message)
             .setStyle(new Notification.BigTextStyle().bigText(message)).setContentIntent(open())
             .setCategory(Notification.CATEGORY_STATUS).setPriority(Notification.PRIORITY_HIGH)
-            .setOngoing(true).setAutoCancel(false).setOnlyAlertOnce(true).build());
+            .setOngoing(true).setAutoCancel(false).setOnlyAlertOnce(true)));
     }
     private void release(){
+        notices.close();
         if(options!=null){options.unregisterOnSharedPreferenceChangeListener(changed);options=null;}
         if(registered){unregisterReceiver(battery);registered=false;}
         hot=low=false;

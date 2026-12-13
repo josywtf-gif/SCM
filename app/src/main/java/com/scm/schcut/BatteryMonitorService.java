@@ -13,6 +13,7 @@ public final class BatteryMonitorService extends Service {
     private static final String CHANNEL="scm_battery_statistics_high";
     private static final String STOP="com.scm.schcut.BATTERY_MONITOR_STOP";
     private static final int NOTICE=830;
+    private final OngoingNotifications.Keeper notices=new OngoingNotifications.Keeper(this);
     private static final long INTERVAL=300000;
     private static BatteryMonitorService instance;
     private static boolean starting;
@@ -79,10 +80,10 @@ public final class BatteryMonitorService extends Service {
             OngoingNotifications.statusChannel(this,CHANNEL,"Статистика батареи");
             PendingIntent open=PendingIntent.getActivity(this,830,new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
             PendingIntent off=PendingIntent.getService(this,831,new Intent(this,BatteryMonitorService.class).setAction(STOP),PendingIntent.FLAG_IMMUTABLE);
-            Notification n=OngoingNotifications.status(this,CHANNEL).setSmallIcon(R.drawable.ic_battery_stats)
+            Notification n=notices.keep(NOTICE,OngoingNotifications.status(this,CHANNEL).setSmallIcon(R.drawable.ic_battery_stats)
                 .setContentTitle("Статистика батареи").setContentText("Сбор данных об энергопотреблении")
                 .setContentIntent(open)
-                .addAction(new Notification.Action.Builder(R.drawable.ic_battery_stats,"Выключить",off).build()).build();
+                .addAction(new Notification.Action.Builder(R.drawable.ic_battery_stats,"Выключить",off).build()));
             if(Build.VERSION.SDK_INT>=34)startForeground(NOTICE,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
             else startForeground(NOTICE,n);
             if(!starting){stopSelf();return START_NOT_STICKY;}
@@ -105,7 +106,7 @@ public final class BatteryMonitorService extends Service {
             }
             state(this);
             if(!powered){if(busy)refreshPending=true;else sample();}
-        }catch(RuntimeException e){starting=false;running=false;BatteryHistory.error(this,"Не удалось запустить сбор");state(this);stopSelf();}
+        }catch(RuntimeException e){notices.close();starting=false;running=false;BatteryHistory.error(this,"Не удалось запустить сбор");state(this);stopSelf();}
         return START_NOT_STICKY;
     }
     private final Runnable tick=this::sample;
@@ -136,7 +137,7 @@ public final class BatteryMonitorService extends Service {
         });
     }
     private void finish(){
-        if(!running){starting=false;stopSelf();return;}
+        if(!running){starting=false;notices.close();stopSelf();return;}
         main.removeCallbacks(tick);refreshPending=false;
         // Finalize at the moment of disabling, rather than waiting for a slow
         // BatteryStats read. Its late callback cannot change the frozen report.
@@ -144,7 +145,7 @@ public final class BatteryMonitorService extends Service {
             powered=true;BatteryHistory.pauseForPower(this,true);
         }
         BatteryHistory.freezeForStop(this);
-        running=false;starting=false;
+        running=false;starting=false;notices.close();
         stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();state(this);
     }
     private String readUsage() throws Exception{
@@ -166,6 +167,7 @@ public final class BatteryMonitorService extends Service {
         }finally{if(bound)try{Shizuku.unbindUserService(args,connection,true);}catch(Exception ignored){}}
     }
     @Override public void onDestroy(){
+        notices.close();
         if(running){
             if(!powered&&readPower()){powered=true;BatteryHistory.pauseForPower(this,true);}
             BatteryHistory.freezeForStop(this);

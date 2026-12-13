@@ -1,0 +1,19 @@
+package com.scm.schcut;
+import org.junit.Test;
+import java.util.*;
+import static org.junit.Assert.*;
+public class BatteryUsageTest {
+    @Test public void parsesModernAndDoesNotDoubleCountStates(){
+        Map<String,Double> m=BatteryUsage.parse(" Estimated power use (mAh):\n Capacity: 5000, Computed drain: 25, actual drain: 20-30\n Global\n cpu: 8 apps: 7\n cpu(fg): 4 apps: 4\n UID u0a123: 6 ( cpu=6 )\n UID 1000: 2\n");
+        assertEquals(25,m.get("total"),.001);assertEquals(8,m.get("component:cpu"),.001);
+        assertFalse(m.containsKey("component:cpu(fg)"));assertEquals(6,m.get("uid:u0a123"),.001);
+        assertEquals(10123,BatteryUsage.uid("u0a123"));assertEquals(1000,BatteryUsage.uid("1000"));
+    }
+    @Test public void onlyCountsDeltaAndIgnoresReset(){
+        Map<String,Double> sum=new HashMap<>(),a=new HashMap<>(),b=new HashMap<>();
+        a.put("total",20d);b.put("total",25d);a.put("uid:1000",2d);b.put("uid:1000",3d);
+        BatteryUsage.accumulate(sum,a,b);assertEquals(5,sum.get("total"),.001);assertEquals(1,sum.get("uid:1000"),.001);
+        BatteryUsage.accumulate(sum,b,a);assertEquals(5,sum.get("total"),.001);
+    }
+    @Test(expected=IllegalArgumentException.class) public void rejectsUnavailableStats(){BatteryUsage.parse("Permission Denial");}
+}

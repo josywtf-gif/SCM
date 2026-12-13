@@ -153,3 +153,5 @@ jobs:
 # Release: battery overheating and low charge protection alerts
 
 # Release: dedicated device protection Do Not Disturb channel exception
+
+# Release: opt-in battery usage statistics and local reset

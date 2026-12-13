@@ -1,0 +1,60 @@
+package com.scm.schcut;
+
+import java.util.*;
+import java.util.regex.*;
+
+// BatteryStats is cumulative; device components overlap with UID attribution.
+final class BatteryUsage {
+    static final String TOTAL="total", CAPACITY="capacity";
+    private static final String NUM="([0-9]+(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)";
+    private static final Pattern HEADER=Pattern.compile("Capacity:\\s*"+NUM+"\\s*,\\s*Computed drain:\\s*"+NUM,Pattern.CASE_INSENSITIVE);
+    private static final Pattern UID=Pattern.compile("^uid\\s+(\\S+):\\s*"+NUM,Pattern.CASE_INSENSITIVE);
+    private static final Pattern COMPONENT=Pattern.compile("^([^:]+):\\s*"+NUM+"(?:\\s|$)");
+    static Map<String,Double> parse(String dump){
+        Map<String,Double> out=new HashMap<>();
+        boolean section=false, users=false;
+        for(String raw:dump.split("\\r?\\n")){
+            String line=raw.trim();
+            if(line.contains("Estimated power use (mAh)")){if(section)break;section=true;continue;}
+            if(!section)continue;
+            Matcher h=HEADER.matcher(line);
+            if(h.find()){out.put(CAPACITY,Double.parseDouble(h.group(1)));out.put(TOTAL,Double.parseDouble(h.group(2)));continue;}
+            if(line.isEmpty()){if(out.containsKey(TOTAL))break;continue;}
+            Matcher u=UID.matcher(line);
+            if(u.find()){users=true;out.put("uid:"+u.group(1),Double.parseDouble(u.group(2)));continue;}
+            if(line.startsWith("User ")) {users=true;continue;}
+            if(users||line.equals("Global"))continue;
+            Matcher c=COMPONENT.matcher(line);
+            if(c.find()){
+                String key=c.group(1).trim();
+                // Process/screen-state breakdowns overlap their parent component.
+                if(!key.contains("(")&&!key.contains("[")&&!key.equalsIgnoreCase("capacity"))
+                    out.put("component:"+key,Double.parseDouble(c.group(2)));
+            }
+        }
+        if(!out.containsKey(TOTAL)||!out.containsKey(CAPACITY)||out.get(CAPACITY)<=0)
+            throw new IllegalArgumentException("Android не предоставил совместимую статистику батареи");
+        return out;
+    }
+    static boolean restarted(Map<String,Double> before,Map<String,Double> now){
+        return now.getOrDefault(TOTAL,0d)+0.05<before.getOrDefault(TOTAL,0d);
+    }
+    static void accumulate(Map<String,Double> sum,Map<String,Double> before,Map<String,Double> now){
+        if(restarted(before,now))return;
+        for(Map.Entry<String,Double> e:now.entrySet()){
+            if(CAPACITY.equals(e.getKey()))continue;
+            double delta=e.getValue()-before.getOrDefault(e.getKey(),0d);
+            if(delta>0&&Double.isFinite(delta))sum.merge(e.getKey(),delta,Double::sum);
+        }
+    }
+    static int uid(String name){
+        try{
+            if(!name.startsWith("u"))return Integer.parseInt(name);
+            int i=1;while(i<name.length()&&Character.isDigit(name.charAt(i)))i++;
+            int user=Integer.parseInt(name.substring(1,i));
+            char type=name.charAt(i);int id=Integer.parseInt(name.substring(i+1));
+            if(type=='a')id+=10000;else if(type=='i')id+=99000;else if(type!='s')return -1;
+            return user*100000+id;
+        }catch(RuntimeException e){return -1;}
+    }
+}

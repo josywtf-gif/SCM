@@ -38,6 +38,15 @@ public class BatteryUsageTest {
         assertEquals(3d,rows.get("state:10123:fg"),.001);assertEquals(30d,rows.get("total"),.001);
         assertEquals(12,raw.size());
     }
+    @Test public void graphScreenIntervalsNeverGuessMixedOrMissingTime(){
+        assertEquals(1,BatteryUsage.screenInterval(60000,60000,0));
+        assertEquals(0,BatteryUsage.screenInterval(60000,0,60000));
+        assertEquals(-1,BatteryUsage.screenInterval(60000,30000,30000));
+        assertEquals(-1,BatteryUsage.screenInterval(60000,10000,0));
+        assertEquals(-1,BatteryUsage.screenInterval(60000,0,0));
+        assertEquals(-1,BatteryUsage.screenInterval(0,0,0));
+        assertEquals(-1,BatteryUsage.screenInterval(60000,-1,60001));
+    }
     @Test public void actualHourlyRateNeedsTenMinutes(){
         assertTrue(Double.isNaN(BatteryUsage.hourly(1,9000)));
         assertEquals(12,BatteryUsage.hourly(2,600000),.001);

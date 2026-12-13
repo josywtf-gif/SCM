@@ -63,6 +63,12 @@ final class BatteryUsage {
         if(microamps==Integer.MIN_VALUE||microamps>=0||millivolts<=0)return Double.NaN;
         return -(double)microamps*millivolts/1000000000d;
     }
+    // Share of the observed net battery loss, not the display's own power.
+    // Quantized readings can temporarily rise; do not fabricate shares in that case.
+    static double screenShare(int loss,int otherLoss){
+        if(loss<0||otherLoss<0||(long)loss+otherLoss<=0)return Double.NaN;
+        return 100d*loss/((long)loss+otherLoss);
+    }
     static final long MIN_RATE_TIME=600000;
     // Do not turn short, quantized battery observations into hourly forecasts.
     static double hourly(double loss,long millis){

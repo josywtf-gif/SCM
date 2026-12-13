@@ -15,6 +15,14 @@ public class BatteryUsageTest {
         BatteryUsage.accumulate(sum,a,b);assertEquals(5,sum.get("total"),.001);assertEquals(1,sum.get("uid:1000"),.001);
         BatteryUsage.accumulate(sum,b,a);assertEquals(5,sum.get("total"),.001);
     }
+    @Test public void screenSharesUseObservedLossNotTime(){
+        assertEquals(80d,BatteryUsage.screenShare(8,2),.001);
+        assertEquals(20d,BatteryUsage.screenShare(2,8),.001);
+        assertEquals(100d,BatteryUsage.screenShare(8,0),.001);
+        assertEquals(0d,BatteryUsage.screenShare(0,8),.001);
+        assertTrue(Double.isNaN(BatteryUsage.screenShare(0,0)));
+        assertTrue(Double.isNaN(BatteryUsage.screenShare(8,-1)));
+    }
     @Test public void actualHourlyRateNeedsTenMinutes(){
         assertTrue(Double.isNaN(BatteryUsage.hourly(1,9000)));
         assertEquals(12,BatteryUsage.hourly(2,600000),.001);

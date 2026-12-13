@@ -104,6 +104,12 @@ final class BatteryUsage {
         if(off==elapsed&&on==0)return 0;
         return -1;
     }
+    // Reconstruct wall labels from the stored session anchor, even when frozen.
+    static long graphWallTime(long wallAnchor,long elapsedAnchor,long elapsed){
+        if(wallAnchor<=0||elapsedAnchor<0||elapsed<0||elapsed>elapsedAnchor)return -1;
+        long age=elapsedAnchor-elapsed;
+        return age>wallAnchor?-1:wallAnchor-age;
+    }
     static final long MIN_RATE_TIME=600000;
     // Do not turn short, quantized battery observations into hourly forecasts.
     static double hourly(double loss,long millis){

@@ -47,6 +47,12 @@ public class BatteryUsageTest {
         assertEquals(-1,BatteryUsage.screenInterval(0,0,0));
         assertEquals(-1,BatteryUsage.screenInterval(60000,-1,60001));
     }
+    @Test public void graphLabelsUseStoredAnchor(){
+        assertEquals(1700000000000L,BatteryUsage.graphWallTime(1700000000000L,7200000,7200000));
+        assertEquals(1699996400000L,BatteryUsage.graphWallTime(1700000000000L,7200000,3600000));
+        assertEquals(-1L,BatteryUsage.graphWallTime(0,7200000,3600000));
+        assertEquals(-1L,BatteryUsage.graphWallTime(1700000000000L,7200000,7200001));
+    }
     @Test public void actualHourlyRateNeedsTenMinutes(){
         assertTrue(Double.isNaN(BatteryUsage.hourly(1,9000)));
         assertEquals(12,BatteryUsage.hourly(2,600000),.001);

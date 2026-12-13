@@ -199,3 +199,5 @@ jobs:
 # Release: always-visible battery chart, screen activity and compact expandable statistics
 
 # Release: concise battery statistics without technical explanations
+
+# Release: minimal battery chart with session range, clock labels and inline details

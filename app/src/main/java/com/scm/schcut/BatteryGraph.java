@@ -10,11 +10,12 @@ final class BatteryGraph extends View {
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final int accent,muted;
     private final float density;
+    private final long wallAnchor,elapsedAnchor;
     private int selected=-1;
     private java.util.function.Consumer<String> selectionListener;
-    BatteryGraph(Context c,JSONArray points,int accent,int muted){
-        super(c);this.points=points;this.accent=accent;this.muted=muted;density=c.getResources().getDisplayMetrics().density;
-        setContentDescription("График заряда. Полоса снизу: зелёный — экран включён, серый — выключен, пунктир — нет точных данных.");
+    BatteryGraph(Context c,JSONArray points,int accent,int muted,long wallAnchor,long elapsedAnchor){
+        super(c);this.points=points;this.accent=accent;this.muted=muted;this.wallAnchor=wallAnchor;this.elapsedAnchor=elapsedAnchor;density=c.getResources().getDisplayMetrics().density;
+        setContentDescription("График заряда. Акцентная полоса — экран включён, серая — выключен, пунктир — нет точных данных.");
         setClickable(true);setFocusable(true);
     }
     void setSelectionListener(java.util.function.Consumer<String> listener){selectionListener=listener;}
@@ -33,6 +34,13 @@ final class BatteryGraph extends View {
     private String duration(long millis){
         long minutes=Math.max(0,millis)/60000;
         return minutes>=60?minutes/60+" ч "+minutes%60+" мин":minutes+" мин";
+    }
+    private String timeLabel(long elapsed,boolean withDate){
+        long wall=BatteryUsage.graphWallTime(wallAnchor,elapsedAnchor,elapsed);
+        if(wall<0)return duration(elapsed-start());
+        java.util.Date date=new java.util.Date(wall);
+        String time=android.text.format.DateFormat.getTimeFormat(getContext()).format(date);
+        return withDate?new java.text.SimpleDateFormat("dd.MM",java.util.Locale.getDefault()).format(date)+" "+time:time;
     }
     @Override protected void onDraw(Canvas c){
         super.onDraw(c);
@@ -69,9 +77,28 @@ final class BatteryGraph extends View {
             if(state>=0)c.drawRect(from,stripTop,to,stripBottom,p);
             else for(float dash=from;dash<to;dash+=5*density)c.drawRect(dash,stripTop,Math.min(to,dash+2*density),stripBottom,p);
         }
-        p.setColor(muted);p.setAlpha(255);p.setTextSize(10*density);c.drawText("0",left,bottom+30*density,p);
-        String label=duration(last.optLong(0)-first.optLong(0));
-        c.drawText(label,right-p.measureText(label),bottom+30*density,p);
+        p.setColor(muted);p.setAlpha(255);p.setTextSize(10*density);
+        long firstTime=first.optLong(0),lastTime=last.optLong(0);
+        long firstWall=BatteryUsage.graphWallTime(wallAnchor,elapsedAnchor,firstTime),lastWall=BatteryUsage.graphWallTime(wallAnchor,elapsedAnchor,lastTime);
+        boolean dates=firstWall>=0&&lastWall>=0&&!new java.text.SimpleDateFormat("yyyyMMdd",java.util.Locale.ROOT).format(new java.util.Date(firstWall)).equals(new java.text.SimpleDateFormat("yyyyMMdd",java.util.Locale.ROOT).format(new java.util.Date(lastWall)));
+        String fromLabel=timeLabel(firstTime,dates),toLabel=timeLabel(lastTime,dates);
+        float labelY=bottom+30*density;
+        c.drawText(fromLabel,left,labelY,p);
+        if(lastTime>firstTime){
+            c.drawText(toLabel,right-p.measureText(toLabel),labelY,p);
+            if(lastTime-firstTime>=120000&&!dates){
+                float previousEnd=left+p.measureText(fromLabel),lastStart=right-p.measureText(toLabel);
+                int divisions=(right-left)/density>=230?3:2;
+                for(int n=1;n<divisions;n++){
+                    float cx=left+(right-left)*n/divisions;
+                    String label=timeLabel(firstTime+(lastTime-firstTime)*n/divisions,false);
+                    float width=p.measureText(label),lx=cx-width/2;
+                    if(lx>previousEnd+6*density&&lx+width<lastStart-6*density){
+                        c.drawText(label,lx,labelY,p);previousEnd=lx+width;
+                    }
+                }
+            }
+        }
         JSONArray chosen=points.optJSONArray(selected);
         if(chosen!=null){
             float sx=x(chosen),sy=y(chosen,top,bottom);
@@ -90,7 +117,7 @@ final class BatteryGraph extends View {
         selected=nearest;
         JSONArray a=points.optJSONArray(selected);if(a==null)return;
         int state=interval(points.optJSONArray(selected-1),a);
-        String label=duration(a.optLong(0)-start())+" • "+a.optInt(1)+"% • "+
+        String label=timeLabel(a.optLong(0),false)+" • "+a.optInt(1)+"% • "+
             (state==1?"до замера: экран включён":state==0?"до замера: экран выключен":"режим не определён");
         if(selectionListener!=null)selectionListener.accept(label);
         setContentDescription(label);invalidate();

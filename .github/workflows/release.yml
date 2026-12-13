@@ -167,3 +167,5 @@ jobs:
 # Release: hide negligible app drain while retaining accumulated measurements
 
 # Release: retain all positive app drain and display sub-0.1 values without rounding to zero
+
+# Release: continuous inertial scrolling with velocity-driven elastic spring

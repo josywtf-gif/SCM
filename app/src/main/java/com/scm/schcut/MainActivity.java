@@ -427,31 +427,34 @@ public final class MainActivity extends Activity {
         private android.view.VelocityTracker velocityTracker;
         private int releasedVelocity;
         private float drawOffset;
-        private boolean nativeFling;
+        private boolean touchScrolling;
         AppsListView(){
             super(MainActivity.this);
-            elastic=new ElasticMotion(this,value->{drawOffset=value;invalidate();});
+            elastic=new ElasticMotion(this,value->{drawOffset=value;invalidate();},this::moveInertia);
             setOverScrollMode(View.OVER_SCROLL_NEVER);
             setOnScrollListener(new AbsListView.OnScrollListener(){
-                @Override public void onScrollStateChanged(AbsListView view,int state){
-                    if(state==SCROLL_STATE_FLING){
-                        nativeFling=true;
-                        elastic.startFling(releasedVelocity);elastic.checkEdge();
-                    }else{
-                        if(nativeFling&&state==SCROLL_STATE_IDLE)elastic.checkEdge();
-                        nativeFling=false;elastic.stopFling();
-                    }
-                }
-                @Override public void onScroll(AbsListView view,int first,int visible,int total){
-                    if(nativeFling)elastic.checkEdge();
-                }
+                @Override public void onScrollStateChanged(AbsListView view,int state){touchScrolling=state==SCROLL_STATE_TOUCH_SCROLL;}
+                @Override public void onScroll(AbsListView view,int first,int visible,int total){}
             });
+        }
+        // scrollListBy retains ListView recycling. Compare a common child to get
+        // the actual movement in the last frame, including a partially consumed step.
+        private int moveInertia(int pixels){
+            int count=getChildCount();if(count==0)return 0;
+            int first=getFirstVisiblePosition();
+            int[] tops=new int[count];
+            for(int i=0;i<count;i++)tops[i]=getChildAt(i).getTop();
+            scrollListBy(pixels);
+            int after=getFirstVisiblePosition(),common=Math.max(first,after);
+            if(common<first+count&&common<after+getChildCount())
+                return tops[common-first]-getChildAt(common-after).getTop();
+            return canScrollVertically(pixels>0?1:-1)?pixels:0;
         }
         @Override public boolean dispatchTouchEvent(android.view.MotionEvent event){
             int action=event.getActionMasked();
             if(action==android.view.MotionEvent.ACTION_DOWN){
                 recycleVelocity();velocityTracker=android.view.VelocityTracker.obtain();
-                releasedVelocity=0;nativeFling=false;
+                releasedVelocity=0;touchScrolling=false;
             }
             if(velocityTracker!=null){
                 velocityTracker.addMovement(event);
@@ -463,15 +466,27 @@ public final class MainActivity extends Activity {
                     recycleVelocity();releasedVelocity=0;
                 }
             }
-            boolean handled=elastic.dispatch(event,super::dispatchTouchEvent);
+            boolean handled=elastic.dispatch(event,this::dispatchNative);
             if(action==android.view.MotionEvent.ACTION_UP||action==android.view.MotionEvent.ACTION_CANCEL)recycleVelocity();
             return handled;
+        }
+        private boolean dispatchNative(android.view.MotionEvent event){
+            if(event.getActionMasked()==android.view.MotionEvent.ACTION_UP&&touchScrolling&&velocityTracker!=null&&
+                Math.abs((long)releasedVelocity)>=android.view.ViewConfiguration.get(getContext()).getScaledMinimumFlingVelocity()){
+                // End the native drag without launching a second native fling.
+                android.view.MotionEvent cancel=android.view.MotionEvent.obtain(event);
+                cancel.setAction(android.view.MotionEvent.ACTION_CANCEL);
+                super.dispatchTouchEvent(cancel);cancel.recycle();touchScrolling=false;
+                elastic.fling(releasedVelocity);return true;
+            }
+            return super.dispatchTouchEvent(event);
         }
         private void recycleVelocity(){
             if(velocityTracker!=null){velocityTracker.recycle();velocityTracker=null;}
         }
         @Override public void fling(int velocityY){
-            releasedVelocity=velocityY;super.fling(velocityY);
+            if(elastic==null){super.fling(velocityY);return;}
+            elastic.fling(velocityY);
         }
         @Override protected void dispatchDraw(android.graphics.Canvas canvas){
             if(drawOffset==0){super.dispatchDraw(canvas);return;}
@@ -479,7 +494,7 @@ public final class MainActivity extends Activity {
             super.dispatchDraw(canvas);canvas.restoreToCount(save);
         }
         @Override protected void onDetachedFromWindow(){
-            recycleVelocity();elastic.reset();super.onDetachedFromWindow();
+            recycleVelocity();if(elastic!=null)elastic.reset();super.onDetachedFromWindow();
         }
         void restorePosition(){restorePending=true;requestLayout();}
         @Override protected void onMeasure(int widthSpec,int heightSpec){

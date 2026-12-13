@@ -1,87 +1,107 @@
 package com.scm.schcut;
 
-import android.animation.ValueAnimator;
 import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
-import android.view.animation.LinearInterpolator;
-import android.view.animation.OvershootInterpolator;
+import android.widget.OverScroller;
 
-/** Shared, visual-only elastic motion. Native scrolling and fling physics stay in charge. */
+/** One frame loop for inertial scrolling and the spring at its boundary. */
 final class ElasticMotion {
     interface Dispatch { boolean send(MotionEvent event); }
     interface Offset { void set(float value); }
+    interface Scroll { int move(int pixels); }
     private final View host;
     private final Offset output;
-    private final int slop;
+    private final Scroll scroll;
+    private final OverScroller scroller;
+    private final int slop,minFling;
     private final float density,limit;
-    private float startX,startY,lastY,pull,offset;
-    private boolean dragging,tracking,flinging;
-    private long flingStart;
-    private float flingSpeed;
-    private int direction;
-    private ValueAnimator animation;
+    private float startX,startY,lastY,pull,offset,dragVelocity;
+    private long dragTime,frameTime,springStart;
+    private boolean dragging,tracking,flinging,springing;
+    private int lastPosition,direction;
+    private float springOffset,springVelocity,damping;
+    private final Runnable frame=this::step;
 
-    ElasticMotion(View host,Offset output){
-        this.host=host;this.output=output;
-        slop=ViewConfiguration.get(host.getContext()).getScaledTouchSlop();
-        density=host.getResources().getDisplayMetrics().density;
-        limit=76*density;
+    ElasticMotion(View host,Offset output,Scroll scroll){
+        this.host=host;this.output=output;this.scroll=scroll;
+        ViewConfiguration config=ViewConfiguration.get(host.getContext());
+        slop=config.getScaledTouchSlop();minFling=config.getScaledMinimumFlingVelocity();
+        density=host.getResources().getDisplayMetrics().density;limit=76*density;
+        scroller=new OverScroller(host.getContext());
     }
     private void set(float value){offset=value;output.set(value);}
-    private void cancelAnimation(){
-        if(animation!=null){animation.cancel();animation=null;}
+    void reset(){
+        host.removeCallbacks(frame);scroller.forceFinished(true);
+        flinging=springing=dragging=tracking=false;pull=dragVelocity=0;set(0);
     }
-    void reset(){cancelAnimation();set(0);dragging=tracking=flinging=false;pull=0;}
-    void stopFling(){flinging=false;}
-    private void settle(){
-        cancelAnimation();
-        if(Math.abs(offset)>.1f){
-            animation=ValueAnimator.ofFloat(offset,0f);
-            animation.setDuration(380);
-            animation.setInterpolator(new OvershootInterpolator(.85f));
-            animation.addUpdateListener(a->set((float)a.getAnimatedValue()));
-            animation.start();
-        }else set(0);
-        dragging=tracking=false;pull=0;
+    private void next(){host.removeCallbacks(frame);host.postOnAnimation(frame);}
+    void fling(int velocityY){
+        host.removeCallbacks(frame);scroller.forceFinished(true);
+        dragging=tracking=flinging=springing=false;pull=dragVelocity=0;
+        if(Math.abs((long)velocityY)<minFling){
+            spring(0,0);if(springing)next();return;
+        }
+        direction=velocityY>0?1:-1;lastPosition=0;frameTime=SystemClock.uptimeMillis();
+        if(!host.canScrollVertically(direction)){
+            spring(-velocityY,0);if(springing)next();return;
+        }
+        // Unbounded virtual travel lets us know the exact unconsumed distance in the
+        // frame that hits the real content edge, rather than starting a later animation.
+        scroller.fling(0,0,0,velocityY,0,0,-100000000,100000000);
+        flinging=true;next();
     }
-    void startFling(int velocityY){
-        stopFling();
-        if(Math.abs((long)velocityY)<350*density||dragging)return;
-        direction=velocityY>0?1:-1;
-        flingSpeed=Math.abs((float)velocityY)/density;
-        flingStart=SystemClock.uptimeMillis();flinging=true;
+    private void spring(float velocityPx,float elapsed){
+        springOffset=offset;
+        springVelocity=ElasticPhysics.softVelocity(velocityPx/density)*density;
+        damping=ElasticPhysics.damping(springOffset/density,springVelocity/density);
+        // A release moving towards zero should not bounce through the opposite edge.
+        if(springOffset*springVelocity<0&&Math.abs(springVelocity)>damping*Math.abs(springOffset))
+            springVelocity=-damping*springOffset;
+        springStart=SystemClock.uptimeMillis()-(long)(Math.max(0,elapsed)*1000);
+        springing=Math.abs(springOffset)>.1f||Math.abs(springVelocity)>minFling;
+        if(springing)drawSpring(SystemClock.uptimeMillis());else set(0);
     }
-    void checkEdge(){
-        if(!flinging)return;
-        long age=SystemClock.uptimeMillis()-flingStart;
-        if(age>2600){stopFling();return;}
-        if(host.canScrollVertically(direction))return;
-        stopFling();
-        // Approximate remaining speed, bounded so a hard swipe never shifts the layout too far.
-        float speed=(float)(flingSpeed*Math.exp(-age/700d));
-        if(speed<180)return;
-        float peak=-direction*density*ElasticPhysics.peakDp(speed);
-        cancelAnimation();
-        final float initial=offset;
-        animation=ValueAnimator.ofFloat(0f,1f);
-        animation.setDuration(440);
-        animation.setInterpolator(new LinearInterpolator());
-        animation.addUpdateListener(a->{
-            float t=(float)a.getAnimatedValue();
-            set(ElasticPhysics.position(initial,peak,t));
-        });
-        animation.start();
+    private void drawSpring(long now){
+        float seconds=Math.max(0,now-springStart)/1000f;
+        float value=ElasticPhysics.position(springOffset,springVelocity,damping,seconds);
+        float speed=ElasticPhysics.velocity(springOffset,springVelocity,damping,seconds);
+        if((seconds>.12f&&Math.abs(value)<.22f*density&&Math.abs(speed)<4*density)||seconds>=.85f){
+            set(0);springing=false;
+        }else set(value);
+    }
+    private void step(){
+        long now=SystemClock.uptimeMillis();
+        if(flinging){
+            float frameSeconds=Math.max(0,Math.min(.032f,(now-frameTime)/1000f));frameTime=now;
+            if(scroller.computeScrollOffset()){
+                int position=scroller.getCurrY(),requested=position-lastPosition;lastPosition=position;
+                int moved=requested==0?0:scroll.move(requested);
+                boolean edge=!host.canScrollVertically(direction);
+                if(edge){
+                    float velocity=scroller.getCurrVelocity();
+                    float remainder=requested==0?0:Math.min(1f,Math.abs((float)requested-moved)/Math.abs((float)requested));
+                    scroller.forceFinished(true);flinging=false;
+                    spring(-direction*velocity,frameSeconds*remainder);
+                }else if(scroller.isFinished())flinging=false;
+            }else flinging=false;
+        }else if(springing)drawSpring(now);
+        if(flinging||springing)next();
+    }
+    private void settle(boolean withVelocity){
+        float velocity=withVelocity&&SystemClock.uptimeMillis()-dragTime<80?dragVelocity:0;
+        dragging=tracking=false;pull=dragVelocity=0;
+        spring(velocity,0);if(springing)next();
     }
     boolean dispatch(MotionEvent event,Dispatch parent){
         int action=event.getActionMasked();
         if(action==MotionEvent.ACTION_DOWN){
             reset();startX=event.getX();startY=lastY=event.getY();tracking=true;
-            return parent.send(event);
+            dragTime=event.getEventTime();return parent.send(event);
         }
         if(action==MotionEvent.ACTION_POINTER_DOWN||action==MotionEvent.ACTION_POINTER_UP){
-            if(dragging){settle();return true;}
+            if(dragging){settle(false);return true;}
             tracking=false;return parent.send(event);
         }
         if(action==MotionEvent.ACTION_MOVE&&tracking){
@@ -95,12 +115,16 @@ final class ElasticMotion {
                 pull=Math.max(-limit*3,Math.min(limit*3,pull+delta));
                 float translated=(float)(Math.signum(pull)*limit*(1-Math.exp(-Math.abs(pull)/(limit*1.6f))));
                 if((translated>0&&host.canScrollVertically(-1))||(translated<0&&host.canScrollVertically(1)))translated=0;
-                set(translated);return true;
+                long dt=event.getEventTime()-dragTime;
+                if(dt>0)dragVelocity=(translated-offset)*1000f/dt;
+                dragTime=event.getEventTime();set(translated);return true;
             }
+            dragTime=event.getEventTime();
         }
         if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){
             boolean consumed=dragging;
-            settle();if(consumed)return true;
+            if(consumed){settle(action==MotionEvent.ACTION_UP);return true;}
+            tracking=false;dragVelocity=0;
         }
         return parent.send(event);
     }

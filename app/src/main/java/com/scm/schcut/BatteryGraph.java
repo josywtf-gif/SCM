@@ -97,7 +97,7 @@ final class BatteryGraph extends View {
     }
     @Override public boolean onTouchEvent(MotionEvent event){
         if(event.getActionMasked()==MotionEvent.ACTION_UP){
-            select(event.getX());performClick();return true;
+            select(event.getX());
         }
         return super.onTouchEvent(event);
     }

@@ -96,6 +96,14 @@ final class BatteryUsage {
         if(loss<0||otherLoss<0||(long)loss+otherLoss<=0)return Double.NaN;
         return 100d*loss/((long)loss+otherLoss);
     }
+    // A timeline interval is solid only if the entire elapsed interval was
+    // observed in one screen state; gaps and mixed intervals remain unknown.
+    static int screenInterval(long elapsed,long on,long off){
+        if(elapsed<=0||on<0||off<0)return -1;
+        if(on==elapsed&&off==0)return 1;
+        if(off==elapsed&&on==0)return 0;
+        return -1;
+    }
     static final long MIN_RATE_TIME=600000;
     // Do not turn short, quantized battery observations into hourly forecasts.
     static double hourly(double loss,long millis){

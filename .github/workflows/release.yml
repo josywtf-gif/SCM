@@ -185,3 +185,5 @@ jobs:
 # Release: high-importance ongoing notifications for monitoring, battery and protection
 
 # Release: restore dismissed ongoing notifications while the feature remains active
+
+# Release: independent rolling seven-day battery and screen-time statistics

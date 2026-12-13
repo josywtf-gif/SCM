@@ -1049,6 +1049,22 @@ public final class MainActivity extends Activity {
         return same?date.format(from)+" • "+time.format(from)+" – "+time.format(to):
             date.format(from)+" "+time.format(from)+" – "+date.format(to)+" "+time.format(to);
     }
+    private void weeklyBatteryCard(LinearLayout items){
+        BatteryWeek.Summary week=BatteryWeekHistory.summary(this);
+        LinearLayout panel=card(items);
+        panel.addView(text("За последние 7 дней",18,fg(),true));gap(panel,5);
+        panel.addView(text("Учтено: "+batteryDuration(week.observed()),12,muted(),false));gap(panel,12);
+        boolean has=week.observed()>0||week.used>0||week.charged>0;
+        LinearLayout energy=horizontal();
+        batteryMetric(energy,"Израсходовано",has?Math.round(week.used)+"%":"—",true);
+        batteryMetric(energy,"Заряжено",has?Math.round(week.charged)+"%":"—",true);
+        panel.addView(energy);gap(panel,12);
+        LinearLayout screen=horizontal();
+        batteryMetric(screen,"Экран включён",has?batteryDuration(week.on):"—",false);
+        batteryMetric(screen,"Экран выключен",has?batteryDuration(week.off):"—",false);
+        panel.addView(screen);
+        if(!has){gap(panel,8);panel.addView(text("Данные появятся по мере сбора.",12,muted(),false));}
+    }
     private void renderBatteryPage(LinearLayout items){
         items.removeAllViews();
         SharedPreferences p=BatteryHistory.snapshot(this),tele=BatteryTelemetry.prefs(this);
@@ -1093,6 +1109,7 @@ public final class MainActivity extends Activity {
         if(tele.getLong("offTime",0)>=1800000&&screenRate(tele,"off")>=3){
             gap(screen,8);screen.addView(text("Повышенный расход при выключенном экране (ориентир от 3%/ч).",12,accent(),false));
         }
+        weeklyBatteryCard(items);
         if(p.contains("error")){items.addView(text("Данные приложений: "+p.getString("error","Нет данных"),13,muted(),false));gap(items,8);}
         double uidTotal=0;int appCount=0,componentCount=0;
         for(java.util.Map.Entry<String,Double> e:data.entrySet()){

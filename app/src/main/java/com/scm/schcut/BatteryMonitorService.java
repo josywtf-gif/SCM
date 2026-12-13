@@ -22,13 +22,20 @@ public final class BatteryMonitorService extends Service {
     private boolean running,busy,refreshPending,registered;
     private volatile boolean powered;
     private long lastAttempt=-1;
+    private BatteryWeekHistory weekly;
     private final BroadcastReceiver powerReceiver=new BroadcastReceiver(){
         @Override public void onReceive(Context c,Intent i){
-            if(Intent.ACTION_POWER_CONNECTED.equals(i.getAction()))changePower(true);
-            else if(Intent.ACTION_POWER_DISCONNECTED.equals(i.getAction()))changePower(false);
-            else if(running&&!powered){
-                boolean screen=Intent.ACTION_SCREEN_ON.equals(i.getAction())||Intent.ACTION_SCREEN_OFF.equals(i.getAction());
-                if(BatteryTelemetry.capture(BatteryMonitorService.this,screen))state(BatteryMonitorService.this);
+            if(!running)return;
+            String action=i.getAction();
+            Boolean power=Intent.ACTION_POWER_CONNECTED.equals(action)?Boolean.TRUE:
+                Intent.ACTION_POWER_DISCONNECTED.equals(action)?Boolean.FALSE:null;
+            Boolean screenOn=Intent.ACTION_SCREEN_ON.equals(action)?Boolean.TRUE:
+                Intent.ACTION_SCREEN_OFF.equals(action)?Boolean.FALSE:null;
+            boolean weekChanged=weekly!=null&&weekly.capture(Intent.ACTION_BATTERY_CHANGED.equals(action)?i:null,power,screenOn,false);
+            if(power!=null){changePower(power);if(weekChanged)state(BatteryMonitorService.this);}
+            else {
+                boolean cycleChanged=!powered&&BatteryTelemetry.capture(BatteryMonitorService.this,screenOn!=null);
+                if(cycleChanged||weekChanged)state(BatteryMonitorService.this);
             }
         }
     };
@@ -39,6 +46,7 @@ public final class BatteryMonitorService extends Service {
     }
     private void changePower(boolean connected){
         if(!running||powered==connected)return;
+        if(weekly!=null)weekly.capture(null,connected,null,false);
         powered=connected;main.removeCallbacks(tick);refreshPending=false;
         if(connected){
             BatteryHistory.pauseForPower(this,true);state(this);
@@ -64,11 +72,12 @@ public final class BatteryMonitorService extends Service {
         BatteryMonitorService service=instance;
         if(service==null||!service.running)return;
         if(service.readPower()!=service.powered){service.changePower(!service.powered);return;}
-        if(service.powered)return;
+        boolean weekChanged=service.weekly!=null&&service.weekly.capture(null,null,null,false);
+        if(service.powered){if(weekChanged)state(service);return;}
         long now=SystemClock.elapsedRealtime();
         if(!service.busy&&(service.lastAttempt<0||now-service.lastAttempt>=INTERVAL)){
             service.sample();
-        }else if(BatteryTelemetry.capture(service,false))state(service);
+        }else if(BatteryTelemetry.capture(service,false)||weekChanged)state(service);
     }
     private static void state(Context c){c.sendBroadcast(new Intent(STATE_CHANGED).setPackage(c.getPackageName()));}
     @Override public void onCreate(){super.onCreate();instance=this;}
@@ -100,6 +109,7 @@ public final class BatteryMonitorService extends Service {
                 registered=true;
             }
             powered=readPower();
+            weekly=new BatteryWeekHistory(this);weekly.capture(null,powered,null,true);
             if(powered)BatteryHistory.pauseForPower(this);
             else{
                 BatteryHistory.beginDischarge(this);BatteryTelemetry.capture(this,true);
@@ -114,6 +124,7 @@ public final class BatteryMonitorService extends Service {
         if(!running||busy)return;
         if(readPower()!=powered){changePower(!powered);return;}
         if(powered)return;
+        if(weekly!=null)weekly.capture(null,false,null,false);
         BatteryTelemetry.capture(this,true);
         main.removeCallbacks(tick);busy=true;refreshPending=false;lastAttempt=SystemClock.elapsedRealtime();
         long generation=BatteryHistory.generation(this);
@@ -144,6 +155,7 @@ public final class BatteryMonitorService extends Service {
         if(!powered&&readPower()){
             powered=true;BatteryHistory.pauseForPower(this,true);
         }
+        if(weekly!=null){weekly.capture(null,null,null,true);weekly=null;}
         BatteryHistory.freezeForStop(this);
         running=false;starting=false;notices.close();
         stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();state(this);
@@ -169,6 +181,7 @@ public final class BatteryMonitorService extends Service {
     @Override public void onDestroy(){
         notices.close();
         if(running){
+            if(weekly!=null){weekly.capture(null,null,null,true);weekly=null;}
             if(!powered&&readPower()){powered=true;BatteryHistory.pauseForPower(this,true);}
             BatteryHistory.freezeForStop(this);
         }

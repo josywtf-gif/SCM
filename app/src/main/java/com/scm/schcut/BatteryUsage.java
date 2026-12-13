@@ -53,6 +53,13 @@ final class BatteryUsage {
         if(millis<MIN_RATE_TIME||!Double.isFinite(loss)||loss<0)return Double.NaN;
         return loss*3600000d/millis;
     }
+    // Reject invalid levels, rebooted monotonic clocks and major wall-clock discontinuities.
+    static long sessionDuration(int start,int end,long startElapsed,long endElapsed,long startWall,long endWall){
+        if(start<0||start>100||end<0||end>100||startElapsed<0||startWall<0)return 0;
+        long duration=endElapsed-startElapsed;
+        if(duration<=0||Math.abs((endWall-startWall)-duration)>120000)return 0;
+        return duration;
+    }
     static int uid(String name){
         try{
             if(!name.startsWith("u"))return Integer.parseInt(name);

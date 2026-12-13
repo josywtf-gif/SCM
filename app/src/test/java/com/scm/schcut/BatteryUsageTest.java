@@ -20,5 +20,14 @@ public class BatteryUsageTest {
         assertEquals(12,BatteryUsage.hourly(2,600000),.001);
         assertTrue(Double.isNaN(BatteryUsage.hourly(-1,600000)));
     }
+    @Test public void previousDischargeUsesActualEndpointsAndTime(){
+        long duration=BatteryUsage.sessionDuration(50,10,1000,14401000,10000,14410000);
+        assertEquals(14400000L,duration);
+        assertEquals(10d,BatteryUsage.hourly(50-10,duration),.001);
+        assertEquals(0L,BatteryUsage.sessionDuration(-1,10,1000,14401000,10000,14410000));
+        assertEquals(0L,BatteryUsage.sessionDuration(50,10,2000,1000,10000,14410000));
+        assertEquals(0L,BatteryUsage.sessionDuration(50,10,1000,14401000,10000,30000));
+        assertTrue(Double.isNaN(BatteryUsage.hourly(1,60000)));
+    }
     @Test(expected=IllegalArgumentException.class) public void rejectsUnavailableStats(){BatteryUsage.parse("Permission Denial");}
 }

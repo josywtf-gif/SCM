@@ -157,3 +157,5 @@ jobs:
 # Release: opt-in battery usage statistics and local reset
 
 # Release: compact expandable battery statistics, discharge-only collection and measured hourly rate
+
+# Release: show frozen previous discharge summary during charging

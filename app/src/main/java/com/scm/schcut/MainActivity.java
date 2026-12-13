@@ -942,6 +942,12 @@ public final class MainActivity extends Activity {
         refresh.setOnClickListener(v->{update.run();BatteryMonitorService.refresh();});
         if(BatteryMonitorService.active()&&!BatteryMonitorService.paused())BatteryMonitorService.refresh();
     }
+    private String batteryDuration(long millis){
+        long minutes=millis/60000;
+        if(minutes==0)return "менее 1 мин";
+        long hours=minutes/60,rest=minutes%60;
+        return hours>0?hours+" ч"+(rest>0?" "+rest+" мин":""):minutes+" мин";
+    }
     private void renderBatteryStats(LinearLayout items,TextView timestamp){
         items.removeAllViews();items.setTag(BatteryHistory.generation(this));
         SharedPreferences p=BatteryHistory.snapshot(this);
@@ -950,18 +956,34 @@ public final class MainActivity extends Activity {
         double capacity=0;try{capacity=Double.parseDouble(p.getString("capacity","0"));}catch(NumberFormatException ignored){}
         final double cap=capacity;
         long updated=p.getLong("updated",0),duration=p.getLong("dischargeDuration",0),chargeDuration=p.getLong("chargeDuration",0);
-        boolean paused=BatteryMonitorService.paused();
+        boolean paused=BatteryMonitorService.paused()||BatteryHistory.awaitingUnplug(this);
         timestamp.setText(paused?"Зарядка • сбор приостановлен":updated>0?"Данные на "+java.text.DateFormat.getDateTimeInstance().format(new java.util.Date(updated)):"Ожидание первого замера");
         if(p.contains("error")){items.addView(text(p.getString("error","Нет данных"),13,muted(),false));gap(items,8);}
         LinearLayout overview=vertical();overview.setBackground(glass(false,20));overview.setPadding(dp(12),dp(10),dp(12),dp(10));
         double rate=BatteryUsage.hourly(p.getInt("lost",0),duration);
+        if(paused){
+            overview.addView(text("Прошлые показатели",17,fg(),true));gap(overview,6);
+            int start=p.getInt("previousStart",-1),end=p.getInt("previousEnd",-1);
+            long previousDuration=p.getLong("previousDuration",0);
+            if(start>=0&&end>=0&&previousDuration>0){
+                overview.addView(text(start+"% → "+end+"%",25,accent(),true));
+                overview.addView(text("Время разряда: "+batteryDuration(previousDuration),14,fg(),false));
+                overview.addView(text("Израсходовано: "+Math.max(0,start-end)+" п.п.",13,muted(),false));
+                double previousRate=BatteryUsage.hourly(start-end,previousDuration);
+                overview.addView(text(Double.isFinite(previousRate)?"Средний расход: "+batteryNumber(previousRate)+" %/ч":"Средний расход: недостаточно данных",14,fg(),true));
+            }else{
+                overview.addView(text("Нет завершённого периода разряда",14,muted(),false));
+            }
+            gap(overview,5);overview.addView(text("Новый учёт начнётся после отключения зарядки.",12,muted(),false));
+        }else{
         overview.addView(text(Double.isFinite(rate)?batteryNumber(rate)+" %/ч":"— %/ч",25,accent(),true));
         overview.addView(text(paused?"Пауза до отключения зарядки":duration<BatteryUsage.MIN_RATE_TIME?"Для расчёта требуется 10 минут разряда":Double.isFinite(rate)?"Средний фактический расход по уровню заряда":"Недостаточно достоверных данных",13,muted(),false));gap(overview,8);
         double mahRate=BatteryUsage.hourly(p.getLong("chargeDelta",0)/1000d,chargeDuration);
         if(Double.isFinite(mahRate))overview.addView(text(batteryNumber(mahRate)+" мА·ч/ч • по счётчику заряда",14,fg(),true));
         overview.addView(text("Время учёта: "+batteryNumber(hours)+" ч • снижение заряда: "+Math.max(0,p.getInt("lost",0))+" п.п.",13,muted(),false));
+        }
         items.addView(overview);gap(items,10);
-        batteryExpandable(items,"Подробные показатели","Заряд, ток, напряжение, температура",details->{
+        batteryExpandable(items,"Подробные показатели",paused?"Последние измерения до зарядки":"Заряд, ток, напряжение, температура",details->{
             int level=p.getInt("level",-1),temp=p.getInt("temp",Integer.MIN_VALUE),voltage=p.getInt("voltage",-1),
                 current=p.getInt("current",Integer.MIN_VALUE),charge=p.getInt("charge",Integer.MIN_VALUE);
             if(level>=0)details.addView(text("Заряд: "+level+"%",13,fg(),false));

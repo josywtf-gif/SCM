@@ -35,10 +35,10 @@ public final class BatteryMonitorService extends Service {
         if(!running||powered==connected)return;
         powered=connected;main.removeCallbacks(tick);refreshPending=false;
         if(connected){
-            BatteryHistory.pauseForPower(this);state(this);
+            BatteryHistory.pauseForPower(this,true);state(this);
             if(stopping)completeStop();
         }else{
-            BatteryHistory.reset(this);state(this);
+            BatteryHistory.reset(this);BatteryHistory.beginDischarge(this);state(this);
             if(stopping){completeStop();return;}
             if(busy)refreshPending=true;else sample();
         }
@@ -61,7 +61,7 @@ public final class BatteryMonitorService extends Service {
         BatteryHistory.reset(c);
         if(instance!=null&&instance.running){
             if(instance.powered)BatteryHistory.pauseForPower(c);
-            else{instance.refreshPending=true;instance.sample();}
+            else{BatteryHistory.beginDischarge(c);instance.refreshPending=true;instance.sample();}
         }else if(wasPaused)BatteryHistory.pauseForPower(c);
         state(c);
     }
@@ -91,7 +91,10 @@ public final class BatteryMonitorService extends Service {
             registered=true;
             powered=readPower();
             if(powered)BatteryHistory.pauseForPower(this);
-            else if(BatteryHistory.awaitingUnplug(this))BatteryHistory.reset(this);
+            else{
+                if(BatteryHistory.awaitingUnplug(this))BatteryHistory.reset(this);
+                BatteryHistory.beginDischarge(this);
+            }
             state(this);
             if(!powered)sample();
         }catch(RuntimeException e){starting=false;running=false;BatteryHistory.error(this,"Не удалось запустить сбор");state(this);stopSelf();}

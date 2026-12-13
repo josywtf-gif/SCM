@@ -25,22 +25,36 @@ final class BatteryHistory {
             .putLong("cycleStartElapsed",SystemClock.elapsedRealtime()).putLong("cycleStartWall",System.currentTimeMillis());
         e.apply();
     }
+    // Shared final snapshot for both charging and an explicit stop. Never
+    // extend a completed discharge through charging or a disabled interval.
+    private static void savePrevious(Context c,SharedPreferences p,SharedPreferences.Editor e){
+        int start=p.getInt("cycleStartLevel",-1),end=batteryLevel(c);
+        BatteryTelemetry.freeze(c,end);
+        long startElapsed=p.getLong("cycleStartElapsed",-1),startWall=p.getLong("cycleStartWall",-1);
+        long endWall=System.currentTimeMillis(),endElapsed=SystemClock.elapsedRealtime();
+        long duration=BatteryUsage.sessionDuration(start,end,startElapsed,endElapsed,startWall,endWall);
+        if(duration>0)e.putInt("previousStart",start).putInt("previousEnd",end).putLong("previousDuration",duration)
+            .putLong("previousStartWall",startWall).putLong("previousEndWall",endWall);
+    }
+    private static void endInterval(Context c,SharedPreferences.Editor e){
+        e.putLong("generation",generation(c)+1)
+            .remove("baseline").remove("sampleElapsed").remove("sampleWall").apply();
+        BatteryTelemetry.detach(c);
+    }
     static synchronized void pauseForPower(Context c,boolean observedConnection){
         SharedPreferences p=prefs(c);
         SharedPreferences.Editor e=p.edit();
-        if(observedConnection&&!awaitingUnplug(c)){
-            int start=p.getInt("cycleStartLevel",-1),end=batteryLevel(c);
-            BatteryTelemetry.freeze(c,end);
-            long startElapsed=p.getLong("cycleStartElapsed",-1),startWall=p.getLong("cycleStartWall",-1);
-            long endWall=System.currentTimeMillis(),endElapsed=SystemClock.elapsedRealtime();
-            long duration=BatteryUsage.sessionDuration(start,end,startElapsed,endElapsed,startWall,endWall);
-            if(duration>0)e.putInt("previousStart",start).putInt("previousEnd",end).putLong("previousDuration",duration)
-                .putLong("previousStartWall",startWall).putLong("previousEndWall",endWall);
-        }
-        e.putLong("generation",generation(c)+1).putBoolean("awaitUnplug",true)
-            .remove("baseline").remove("sampleElapsed").remove("sampleWall").remove("error").apply();
+        if(observedConnection&&!awaitingUnplug(c)&&!p.getBoolean("stopped",false))savePrevious(c,p,e);
+        endInterval(c,e.putBoolean("awaitUnplug",true).remove("error"));
     }
     static synchronized void pauseForPower(Context c){pauseForPower(c,false);}
+    static synchronized void freezeForStop(Context c){
+        SharedPreferences p=prefs(c);
+        if(p.getBoolean("stopped",false))return;
+        SharedPreferences.Editor e=p.edit();
+        if(!awaitingUnplug(c))savePrevious(c,p,e);
+        endInterval(c,e.putBoolean("stopped",true));
+    }
     static synchronized boolean awaitingUnplug(Context c){return prefs(c).getBoolean("awaitUnplug",false);}
     static synchronized void breakInterval(Context c){
         prefs(c).edit().remove("baseline").remove("sampleElapsed").remove("sampleWall").apply();
@@ -66,7 +80,7 @@ final class BatteryHistory {
         Intent i=c.registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
         int level=i==null?-1:MonitorOptions.batteryPercent(i.getIntExtra(BatteryManager.EXTRA_LEVEL,-1),i.getIntExtra(BatteryManager.EXTRA_SCALE,-1));
         boolean plugged=i!=null&&i.getIntExtra(BatteryManager.EXTRA_PLUGGED,0)!=0;
-        if(i==null||plugged||awaitingUnplug(c))return;
+        if(i==null||plugged||awaitingUnplug(c)||p.getBoolean("stopped",false))return;
         if(!p.contains("cycleStartLevel")&&level>=0&&level<=100)beginDischarge(c);
         int previousLevel=p.getInt("level",-1);
         long dt=elapsed-prev;

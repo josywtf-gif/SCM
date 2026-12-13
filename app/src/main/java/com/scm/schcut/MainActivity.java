@@ -881,7 +881,7 @@ public final class MainActivity extends Activity {
         boolean active=BatteryMonitorService.active(),paused=BatteryMonitorService.paused();
         batteryPageSwitch.setChecked(active);
         batteryPageSwitch.setTrackTintList(ColorStateList.valueOf(active?accent():muted()));
-        batteryPageStatus.setText(active?(paused?"Зарядка • сбор приостановлен":"Сбор включён"):"Сбор выключен");
+        batteryPageStatus.setText(active?(paused?"Зарядка • сбор приостановлен":"Сбор включён"):"Сбор статистики отключён");
         long generation=BatteryHistory.generation(this);
         boolean newCycle=batteryPageGeneration!=generation;
         if(!newCycle&&batteryPageScroll!=null&&batteryPageScroll.isMoving()){
@@ -1038,7 +1038,7 @@ public final class MainActivity extends Activity {
         long end=p.getLong("previousEndWall",0);
         // Older versions saved the final telemetry timestamp, but not the explicit end.
         if(end<=0)end=telemetry.getLong("updatedWall",0);
-        if(p.getLong("previousDuration",0)<=0||start<=0||end<start)return "";
+        if(start<=0||end<start)return "";
         java.util.Date from=new java.util.Date(start),to=new java.util.Date(end);
         java.text.DateFormat time=android.text.format.DateFormat.getTimeFormat(this);
         java.text.DateFormat date=android.text.format.DateFormat.getDateFormat(this);
@@ -1054,25 +1054,27 @@ public final class MainActivity extends Activity {
         SharedPreferences p=BatteryHistory.snapshot(this),tele=BatteryTelemetry.prefs(this);
         java.util.Map<String,Double> data=BatteryHistory.decode(p.getString("sum","{}"));
         double total=data.getOrDefault(BatteryUsage.TOTAL,0d),hours=p.getLong("duration",0)/3600000d;
-        boolean paused=BatteryMonitorService.paused()||BatteryHistory.awaitingUnplug(this);
-        int start=paused?p.getInt("previousStart",-1):tele.getInt("startLevel",-1);
-        int end=paused?p.getInt("previousEnd",-1):tele.getInt("level",-1);
+        boolean active=BatteryMonitorService.active();
+        boolean frozen=!active||BatteryMonitorService.paused()||BatteryHistory.awaitingUnplug(this)||p.getBoolean("stopped",false);
+        boolean hasPrevious=frozen&&p.getLong("previousDuration",0)>0;
+        int start=hasPrevious?p.getInt("previousStart",-1):tele.getInt("startLevel",-1);
+        int end=hasPrevious?p.getInt("previousEnd",-1):tele.getInt("level",-1);
         long observed=tele.getLong("onTime",0)+tele.getLong("offTime",0);
-        long duration=paused?p.getLong("previousDuration",0):observed;
-        int loss=paused?start-end:tele.getInt("onLoss",0)+tele.getInt("offLoss",0);
+        long duration=hasPrevious?p.getLong("previousDuration",0):observed;
+        int loss=hasPrevious?start-end:tele.getInt("onLoss",0)+tele.getInt("offLoss",0);
         boolean valid=start>=0&&end>=0;
         double rate=valid?BatteryUsage.hourly(loss,duration):Double.NaN;
         LinearLayout overview=card(items);
-        if(paused){overview.addView(text("Прошлые показатели",16,fg(),true));gap(overview,5);}
+        if(frozen&&valid){overview.addView(text("Прошлые показатели",16,fg(),true));gap(overview,5);}
         long updated=Math.max(p.getLong("updated",0),tele.getLong("updatedWall",0));
-        String stampText=paused?previousBatteryPeriod(p,tele):updated>0?
+        String stampText=frozen?previousBatteryPeriod(p,tele):updated>0?
             "Обновлено в "+android.text.format.DateFormat.getTimeFormat(this).format(new java.util.Date(updated)):"";
         if(!stampText.isEmpty()){
             TextView stamp=text(stampText,11,muted(),false);
             stamp.setGravity(Gravity.END);overview.addView(stamp,new LinearLayout.LayoutParams(-1,-2));gap(overview,4);
         }
         overview.addView(text(valid?start+"% → "+end+"%":"Нет данных",28,accent(),true));gap(overview,4);
-        overview.addView(text((paused?"Время разряда: ":"Время наблюдения: ")+batteryDuration(duration),14,muted(),false));
+        overview.addView(text((frozen?"Время разряда: ":"Время наблюдения: ")+batteryDuration(duration),14,muted(),false));
         gap(overview,12);
         BatteryGraph graph=new BatteryGraph(this,BatteryTelemetry.points(tele),accent(),muted());
         overview.addView(graph,new LinearLayout.LayoutParams(-1,dp(148)));gap(overview,12);
@@ -1080,11 +1082,11 @@ public final class MainActivity extends Activity {
         long powerTime=tele.getLong("powerTime",0);
         double averagePower=powerTime>0?tele.getFloat("wattMillis",0)/powerTime:Double.NaN;
         LinearLayout metrics=horizontal();batteryMetric(metrics,"Средний расход",batteryRate(rate),true);
-        batteryMetric(metrics,"Осталось примерно",!paused&&remaining>0?batteryDuration(remaining):"—",false);overview.addView(metrics);gap(overview,12);
+        batteryMetric(metrics,"Осталось примерно",!frozen&&remaining>0?batteryDuration(remaining):"—",false);overview.addView(metrics);gap(overview,12);
         LinearLayout second=horizontal();batteryMetric(second,"Израсходовано",valid?Math.max(0,loss)+"%":"—",false);
         batteryMetric(second,"Средняя мощность",Double.isFinite(averagePower)?batteryNumber(averagePower)+" Вт":"—",false);overview.addView(second);
         if(duration<BatteryUsage.MIN_RATE_TIME){gap(overview,8);overview.addView(text("Расход в час доступен после 10 минут наблюдения.",12,muted(),false));}
-        if(paused){gap(overview,8);overview.addView(text("Новый цикл начнётся после отключения зарядки.",12,muted(),false));}
+        if(frozen){gap(overview,8);overview.addView(text(active?"Новый цикл начнётся после отключения зарядки.":"Новый цикл начнётся после включения сбора.",12,muted(),false));}
         LinearLayout screen=card(items);screenLine(screen,tele,"on","Экран включён");gap(screen,12);
         View divider=new View(this);divider.setBackgroundColor(muted());divider.setAlpha(.2f);screen.addView(divider,new LinearLayout.LayoutParams(-1,dp(1)));gap(screen,12);
         screenLine(screen,tele,"off","Экран выключен");

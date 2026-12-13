@@ -18,14 +18,14 @@ public final class BatteryMonitorService extends Service {
     private static boolean starting;
     private final Handler main=new Handler(Looper.getMainLooper());
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
-    private boolean running,busy,stopping,refreshPending,registered;
+    private boolean running,busy,refreshPending,registered;
     private volatile boolean powered;
     private long lastAttempt=-1;
     private final BroadcastReceiver powerReceiver=new BroadcastReceiver(){
         @Override public void onReceive(Context c,Intent i){
             if(Intent.ACTION_POWER_CONNECTED.equals(i.getAction()))changePower(true);
             else if(Intent.ACTION_POWER_DISCONNECTED.equals(i.getAction()))changePower(false);
-            else if(running&&!powered&&!stopping){
+            else if(running&&!powered){
                 boolean screen=Intent.ACTION_SCREEN_ON.equals(i.getAction())||Intent.ACTION_SCREEN_OFF.equals(i.getAction());
                 if(BatteryTelemetry.capture(BatteryMonitorService.this,screen))state(BatteryMonitorService.this);
             }
@@ -40,11 +40,9 @@ public final class BatteryMonitorService extends Service {
         if(!running||powered==connected)return;
         powered=connected;main.removeCallbacks(tick);refreshPending=false;
         if(connected){
-            BatteryHistory.pauseForPower(this,true);BatteryTelemetry.detach(this);state(this);
-            if(stopping)completeStop();
+            BatteryHistory.pauseForPower(this,true);state(this);
         }else{
             BatteryHistory.reset(this);BatteryHistory.beginDischarge(this);BatteryTelemetry.capture(this,true);state(this);
-            if(stopping){completeStop();return;}
             if(busy)refreshPending=true;else sample();
         }
     }
@@ -63,7 +61,7 @@ public final class BatteryMonitorService extends Service {
     // five-minute BatteryStats interval just because the user changes pages.
     static void onStatisticsVisible(){
         BatteryMonitorService service=instance;
-        if(service==null||!service.running||service.stopping)return;
+        if(service==null||!service.running)return;
         if(service.readPower()!=service.powered){service.changePower(!service.powered);return;}
         if(service.powered)return;
         long now=SystemClock.elapsedRealtime();
@@ -89,22 +87,25 @@ public final class BatteryMonitorService extends Service {
             if(Build.VERSION.SDK_INT>=34)startForeground(NOTICE,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
             else startForeground(NOTICE,n);
             if(!starting){stopSelf();return START_NOT_STICKY;}
-            starting=false;running=true;BatteryHistory.breakInterval(this);
+            // A successful explicit enable always starts a clean cycle.
+            BatteryHistory.reset(this);
+            starting=false;running=true;lastAttempt=-1;refreshPending=false;
             IntentFilter powerFilter=new IntentFilter(Intent.ACTION_POWER_CONNECTED);
             powerFilter.addAction(Intent.ACTION_POWER_DISCONNECTED);
             powerFilter.addAction(Intent.ACTION_SCREEN_ON);powerFilter.addAction(Intent.ACTION_SCREEN_OFF);
             powerFilter.addAction(Intent.ACTION_BATTERY_CHANGED);
-            if(Build.VERSION.SDK_INT>=33)registerReceiver(powerReceiver,powerFilter,Context.RECEIVER_NOT_EXPORTED);
-            else registerReceiver(powerReceiver,powerFilter);
-            registered=true;
+            if(!registered){
+                if(Build.VERSION.SDK_INT>=33)registerReceiver(powerReceiver,powerFilter,Context.RECEIVER_NOT_EXPORTED);
+                else registerReceiver(powerReceiver,powerFilter);
+                registered=true;
+            }
             powered=readPower();
             if(powered)BatteryHistory.pauseForPower(this);
             else{
-                if(BatteryHistory.awaitingUnplug(this)||BatteryTelemetry.clockChanged(this))BatteryHistory.reset(this);
-                BatteryHistory.beginDischarge(this);BatteryTelemetry.detach(this);BatteryTelemetry.capture(this,true);
+                BatteryHistory.beginDischarge(this);BatteryTelemetry.capture(this,true);
             }
             state(this);
-            if(!powered)sample();
+            if(!powered){if(busy)refreshPending=true;else sample();}
         }catch(RuntimeException e){starting=false;running=false;BatteryHistory.error(this,"Не удалось запустить сбор");state(this);stopSelf();}
         return START_NOT_STICKY;
     }
@@ -124,26 +125,27 @@ public final class BatteryMonitorService extends Service {
             main.post(()->{
                 busy=false;if(!running)return;
                 if(readPower()!=powered){changePower(!powered);return;}
-                if(powered){if(stopping)completeStop();return;}
+                if(powered)return;
                 if(generation==BatteryHistory.generation(this)){
                     if(data!=null)BatteryHistory.record(this,generation,data);
                     else BatteryHistory.error(this,failure);
                 }
                 state(this);
                 if(refreshPending){sample();return;}
-                if(stopping)completeStop();
-                else main.postDelayed(tick,INTERVAL);
+                main.postDelayed(tick,INTERVAL);
             });
         });
     }
     private void finish(){
         if(!running){starting=false;stopSelf();return;}
-        if(stopping)return;
-        stopping=true;main.removeCallbacks(tick);state(this);
-        if(powered)completeStop();else if(!busy)sample();
-    }
-    private void completeStop(){
-        running=false;main.removeCallbacks(tick);BatteryTelemetry.detach(this);BatteryHistory.breakInterval(this);
+        main.removeCallbacks(tick);refreshPending=false;
+        // Finalize at the moment of disabling, rather than waiting for a slow
+        // BatteryStats read. Its late callback cannot change the frozen report.
+        if(!powered&&readPower()){
+            powered=true;BatteryHistory.pauseForPower(this,true);
+        }
+        BatteryHistory.freezeForStop(this);
+        running=false;starting=false;
         stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();state(this);
     }
     private String readUsage() throws Exception{
@@ -165,6 +167,10 @@ public final class BatteryMonitorService extends Service {
         }finally{if(bound)try{Shizuku.unbindUserService(args,connection,true);}catch(Exception ignored){}}
     }
     @Override public void onDestroy(){
+        if(running){
+            if(!powered&&readPower()){powered=true;BatteryHistory.pauseForPower(this,true);}
+            BatteryHistory.freezeForStop(this);
+        }
         running=false;starting=false;if(registered){unregisterReceiver(powerReceiver);registered=false;}main.removeCallbacksAndMessages(null);worker.shutdownNow();
         if(instance==this){instance=null;BatteryTelemetry.detach(this);BatteryHistory.breakInterval(this);state(this);}
         super.onDestroy();

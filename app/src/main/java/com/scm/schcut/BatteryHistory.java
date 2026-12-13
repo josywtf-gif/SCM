@@ -12,6 +12,12 @@ final class BatteryHistory {
         long next=generation(c)+1;
         prefs(c).edit().clear().putLong("generation",next).apply();
     }
+    static synchronized void pauseForPower(Context c){
+        SharedPreferences p=prefs(c);
+        p.edit().putLong("generation",generation(c)+1).putBoolean("awaitUnplug",true)
+            .remove("baseline").remove("sampleElapsed").remove("sampleWall").remove("error").apply();
+    }
+    static synchronized boolean awaitingUnplug(Context c){return prefs(c).getBoolean("awaitUnplug",false);}
     static synchronized void breakInterval(Context c){
         prefs(c).edit().remove("baseline").remove("sampleElapsed").remove("sampleWall").apply();
     }
@@ -36,6 +42,7 @@ final class BatteryHistory {
         Intent i=c.registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
         int level=i==null?-1:MonitorOptions.batteryPercent(i.getIntExtra(BatteryManager.EXTRA_LEVEL,-1),i.getIntExtra(BatteryManager.EXTRA_SCALE,-1));
         boolean plugged=i!=null&&i.getIntExtra(BatteryManager.EXTRA_PLUGGED,0)!=0;
+        if(i==null||plugged||awaitingUnplug(c))return;
         int previousLevel=p.getInt("level",-1);
         long dt=elapsed-prev;
         long duration=p.getLong("duration",0),discharge=p.getLong("dischargeDuration",0),charging=p.getLong("chargingDuration",0);int lost=p.getInt("lost",0);
@@ -43,7 +50,7 @@ final class BatteryHistory {
         if(valid){
             BatteryUsage.accumulate(sum,before,now);duration+=dt;
             if(!plugged&&!p.getBoolean("plugged",false)){
-                discharge+=dt;if(level>=0&&previousLevel>=0)lost+=Math.max(0,previousLevel-level);
+                discharge+=dt;if(level>=0&&previousLevel>=0)lost+=previousLevel-level;
             }else if(plugged&&p.getBoolean("plugged",false))charging+=dt;
         }
         SharedPreferences.Editor e=p.edit().putString("baseline",encode(now)).putString("sum",encode(sum))
@@ -55,8 +62,16 @@ final class BatteryHistory {
         if(i!=null)e.putInt("temp",i.getIntExtra(BatteryManager.EXTRA_TEMPERATURE,Integer.MIN_VALUE))
             .putInt("voltage",i.getIntExtra(BatteryManager.EXTRA_VOLTAGE,-1));
         BatteryManager bm=c.getSystemService(BatteryManager.class);
-        if(bm!=null)e.putInt("current",bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW))
-            .putInt("charge",bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER));
+        if(bm!=null){
+            int charge=bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER);
+            int oldCharge=p.getInt("charge",Integer.MIN_VALUE);
+            long chargeDelta=p.getLong("chargeDelta",0),chargeDuration=p.getLong("chargeDuration",0);
+            if(valid&&charge>0&&oldCharge>0&&!p.getBoolean("plugged",false)){
+                chargeDelta+=(long)oldCharge-charge;chargeDuration+=dt;
+            }
+            e.putLong("chargeDelta",chargeDelta).putLong("chargeDuration",chargeDuration)
+                .putInt("current",bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)).putInt("charge",charge);
+        }
         e.apply();
     }
     static synchronized SharedPreferences snapshot(Context c){return prefs(c);}

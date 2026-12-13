@@ -47,6 +47,12 @@ final class BatteryUsage {
             if(delta>0&&Double.isFinite(delta))sum.merge(e.getKey(),delta,Double::sum);
         }
     }
+    static final long MIN_RATE_TIME=600000;
+    // Do not turn short, quantized battery observations into hourly forecasts.
+    static double hourly(double loss,long millis){
+        if(millis<MIN_RATE_TIME||!Double.isFinite(loss)||loss<0)return Double.NaN;
+        return loss*3600000d/millis;
+    }
     static int uid(String name){
         try{
             if(!name.startsWith("u"))return Integer.parseInt(name);

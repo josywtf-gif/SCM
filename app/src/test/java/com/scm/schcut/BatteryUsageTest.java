@@ -15,5 +15,10 @@ public class BatteryUsageTest {
         BatteryUsage.accumulate(sum,a,b);assertEquals(5,sum.get("total"),.001);assertEquals(1,sum.get("uid:1000"),.001);
         BatteryUsage.accumulate(sum,b,a);assertEquals(5,sum.get("total"),.001);
     }
+    @Test public void actualHourlyRateNeedsTenMinutes(){
+        assertTrue(Double.isNaN(BatteryUsage.hourly(1,9000)));
+        assertEquals(12,BatteryUsage.hourly(2,600000),.001);
+        assertTrue(Double.isNaN(BatteryUsage.hourly(-1,600000)));
+    }
     @Test(expected=IllegalArgumentException.class) public void rejectsUnavailableStats(){BatteryUsage.parse("Permission Denial");}
 }

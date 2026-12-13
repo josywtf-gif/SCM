@@ -38,7 +38,7 @@ public final class MainActivity extends Activity {
     private SharedPreferences prefs;
     private boolean dark, updateBusy, promptInFlight, shizukuAsked, installAsked, permissionDialog, externalPermission, resumed, tileChanging;
     private boolean monitorChanging, monitorSyncing, monitorPermissionPending, monitorPermissionOnly;
-    private static final int PAGE_SHORTCUTS=0, PAGE_SETTINGS=1, PAGE_APPS=2, PAGE_SYSTEM=3;
+    private static final int PAGE_SHORTCUTS=0, PAGE_SETTINGS=1, PAGE_APPS=2;
     private int page=PAGE_SHORTCUTS, settingsReturnPage=PAGE_SHORTCUTS, percent=-1, renderedPage=-1;
     private UpdatePhase displayedUpdatePhase;
     private android.app.Dialog aboutDialog;
@@ -50,8 +50,6 @@ public final class MainActivity extends Activity {
     private WaveBackground waves;
     private int insetLeft,insetTop,insetRight,insetBottom,keyboardBottom;
     private AppsListView appsList;
-    private ListView systemList;
-    private SystemPanel systemPanel;
     private String appsQuery="";
     private java.util.List<AppAccess.Entry> apps=java.util.Collections.emptyList();
     private java.util.List<AppAccess.Entry> visibleApps=java.util.Collections.emptyList();
@@ -94,9 +92,10 @@ public final class MainActivity extends Activity {
         super.onCreate(b);
         configureWindow();
         if(b!=null){
-            page=Math.max(PAGE_SHORTCUTS,Math.min(PAGE_SYSTEM,b.getInt("page",PAGE_SHORTCUTS)));
+            int savedPage=b.getInt("page",PAGE_SHORTCUTS);
+            page=savedPage==PAGE_APPS||savedPage==PAGE_SETTINGS?savedPage:PAGE_SHORTCUTS;
             int previous=b.getInt("settingsReturnPage",PAGE_SHORTCUTS);
-            settingsReturnPage=previous==PAGE_APPS||previous==PAGE_SYSTEM?previous:PAGE_SHORTCUTS;
+            settingsReturnPage=previous==PAGE_APPS?previous:PAGE_SHORTCUTS;
             appsQuery=b.getString("appsQuery","");
             appsPosition=Math.max(0,b.getInt("appsPosition",0));
             appsOffset=b.getInt("appsOffset",0);
@@ -104,7 +103,6 @@ public final class MainActivity extends Activity {
             monitorPermissionOnly=b.getBoolean("monitorPermissionOnly",false);
         }
         if(getIntent().getBooleanExtra("monitor_permission",false)){monitorPermissionOnly=true;getIntent().removeExtra("monitor_permission");}
-        systemPanel=new SystemPanel(this,b);
         render();
         Shizuku.addRequestPermissionResultListener(permissionListener);
         Shizuku.addBinderDeadListener(binderDead);
@@ -115,9 +113,8 @@ public final class MainActivity extends Activity {
         resumed=true;
         if(waves!=null) waves.setRunning(true);
         externalPermission=false;
-        if(root!=null&&page!=PAGE_APPS&&page!=PAGE_SYSTEM) render();
+        if(root!=null&&page!=PAGE_APPS) render();
         if(page==PAGE_APPS&&!appsLoading)refreshApps();
-        if(page==PAGE_SYSTEM)systemPanel.refreshOnResume();
         root.post(()->{if(resumed){
             maybePromptPermissions();syncTile();syncMonitor();
             if(monitorPermissionPending&&Settings.canDrawOverlays(this)&&RateController.ready()){
@@ -135,11 +132,10 @@ public final class MainActivity extends Activity {
     @Override public void onBackPressed() {
         if(aboutDialog!=null&&aboutDialog.isShowing())aboutDialog.dismiss();
         else if(page==PAGE_SETTINGS) navigate(settingsReturnPage);
-        else if(page==PAGE_SYSTEM){if(!systemPanel.back())navigate(PAGE_SHORTCUTS);}
         else if(page==PAGE_APPS) navigate(PAGE_SHORTCUTS);
         else super.onBackPressed();
     }
-    @Override protected void onSaveInstanceState(Bundle out) { rememberAppsPosition();out.putString("appsQuery",appsQuery);out.putInt("appsPosition",appsPosition);out.putInt("appsOffset",appsOffset);out.putInt("page",page);systemPanel.save(out);out.putInt("settingsReturnPage",settingsReturnPage);out.putBoolean("monitorPending",monitorPermissionPending);out.putBoolean("monitorPermissionOnly",monitorPermissionOnly);super.onSaveInstanceState(out); }
+    @Override protected void onSaveInstanceState(Bundle out) { rememberAppsPosition();out.putString("appsQuery",appsQuery);out.putInt("appsPosition",appsPosition);out.putInt("appsOffset",appsOffset);out.putInt("page",page);out.putInt("settingsReturnPage",settingsReturnPage);out.putBoolean("monitorPending",monitorPermissionPending);out.putBoolean("monitorPermissionOnly",monitorPermissionOnly);super.onSaveInstanceState(out); }
     @Override protected void onNewIntent(Intent intent){
         super.onNewIntent(intent);setIntent(intent);
         if(intent.getBooleanExtra("monitor_permission",false)){
@@ -232,7 +228,7 @@ public final class MainActivity extends Activity {
     private void navigate(int next){
         if(page==next)return;
         if(next==PAGE_SETTINGS)settingsReturnPage=page;
-        if(page==PAGE_APPS||page==PAGE_SYSTEM){
+        if(page==PAGE_APPS){
             View focused=getCurrentFocus();
             if(focused instanceof EditText){
                 android.view.inputmethod.InputMethodManager ime=getSystemService(android.view.inputmethod.InputMethodManager.class);
@@ -259,7 +255,7 @@ public final class MainActivity extends Activity {
         }
         header.addView(row,new LinearLayout.LayoutParams(-1,-2));gap(header,5);
         if(!subtitle.isEmpty())header.addView(text(subtitle,15,muted(),false));
-        gap(header,page==PAGE_APPS||page==PAGE_SYSTEM?12:22);
+        gap(header,page==PAGE_APPS?12:22);
     }
     private void configureWindow(){
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
@@ -301,7 +297,7 @@ public final class MainActivity extends Activity {
         if(isFinishing()||isDestroyed()) return;
         final boolean pageChanged=renderedPage!=page;
         rememberAppsPosition();
-        appsList=null;systemList=null;systemPanel.detach();
+        appsList=null;
         renderedPage=page;
         if(root!=null) root.setBackground(null);
         root=vertical();if(waves==null) waves=new WaveBackground(dark,getResources().getDisplayMetrics().density);
@@ -312,7 +308,7 @@ public final class MainActivity extends Activity {
         // The entire window is the scroll viewport. Only interactive overlays receive safe insets.
         root.setClipToPadding(false);
         root.setClipChildren(false);
-        if(page==PAGE_APPS||page==PAGE_SYSTEM)root.setFocusableInTouchMode(true);
+        if(page==PAGE_APPS)root.setFocusableInTouchMode(true);
         header=vertical();
         header.setBackground(overlayShade(true));
         final LinearLayout overlayHeader=header;
@@ -334,10 +330,6 @@ public final class MainActivity extends Activity {
             appsList.setSelector(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
             appsList.setVerticalScrollBarEnabled(false);
             scroll=appsList;
-        }else if(page==PAGE_SYSTEM){
-            systemList=new ListView(this);systemList.setDivider(null);systemList.setCacheColorHint(Color.TRANSPARENT);
-            systemList.setSelector(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));systemList.setVerticalScrollBarEnabled(false);
-            scroll=systemList;
         }else{
             ScrollView content=new ElasticScrollView(this);content.addView(body);scroll=content;
         }
@@ -369,10 +361,9 @@ public final class MainActivity extends Activity {
         if(page==PAGE_SETTINGS){settings();settingsFooter(overlayFooter);}
         else {
             if(page==PAGE_SHORTCUTS)home();else if(page==PAGE_APPS)applications();
-            else {heading(body,"SCM","Системные настройки");systemPanel.attach(header,systemList);}
             LinearLayout nav=horizontal();
-            String[] names={"Ярлыки","Приложения","Система"};
-            int[] pages={PAGE_SHORTCUTS,PAGE_APPS,PAGE_SYSTEM};
+            String[] names={"Ярлыки","Приложения"};
+            int[] pages={PAGE_SHORTCUTS,PAGE_APPS};
             for(int i=0;i<pages.length;i++){
                 final int next=pages[i];boolean selected=page==next;
                 TextView b=text(names[i],13,selected?selectedText():muted(),true);b.setGravity(Gravity.CENTER);b.setSingleLine(true);b.setAutoSizeTextTypeUniformWithConfiguration(10,13,1,android.util.TypedValue.COMPLEX_UNIT_SP);
@@ -385,10 +376,9 @@ public final class MainActivity extends Activity {
             overlayFooter.addView(nav,new LinearLayout.LayoutParams(-1,-2));
         }
         setContentView(root);
-        if(page==PAGE_APPS||page==PAGE_SYSTEM)root.requestFocus();
+        if(page==PAGE_APPS)root.requestFocus();
         if(pageChanged){enterMotion(scroll,8,220);enterMotion(header,4,190);}
         if(pageChanged&&page==PAGE_APPS)refreshApps();
-        if(page==PAGE_SYSTEM)systemPanel.refreshIfNeeded();
         final LinearLayout attachedRoot=root;
         attachedRoot.post(()->{
             if(isDestroyed()||isFinishing()||root!=attachedRoot||!attachedRoot.isAttachedToWindow())return;
@@ -726,6 +716,7 @@ public final class MainActivity extends Activity {
     private String monitorCountLabel(int count){return count+" "+(count==1?"показатель":count<=4?"показателя":"показателей");}
     private void showMonitorOptions(){
         final int[] selected={MonitorOptions.selected(this)};
+        final int[] size={MonitorOptions.size(this)};
         final android.app.Dialog dialog=new android.app.Dialog(this);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         LinearLayout panel=glassDialogPanel();
@@ -745,7 +736,7 @@ public final class MainActivity extends Activity {
         TextView cancel=button("Отмена",false,dialog::dismiss);
         TextView apply=button("Применить",true,()->{
             if(selected[0]==0)return;
-            MonitorOptions.save(this,selected[0]);
+            MonitorOptions.save(this,selected[0],size[0]);
             dialog.dismiss();
             render();
         });
@@ -753,6 +744,36 @@ public final class MainActivity extends Activity {
         View space=new View(this);actions.addView(space,new LinearLayout.LayoutParams(dp(10),1));
         actions.addView(apply,new LinearLayout.LayoutParams(0,-2,1));
         panel.addView(actions,new LinearLayout.LayoutParams(-1,-2));
+
+        // Keep the size control first in the same scrollable list so landscape remains usable.
+        LinearLayout sizeCard=vertical();
+        sizeCard.setBackground(glass(false,20));
+        sizeCard.setPadding(dp(12),dp(8),dp(12),dp(4));
+        LinearLayout sizeHeader=horizontal();
+        sizeHeader.addView(text("Размер плавающего окна",15,fg(),false),new LinearLayout.LayoutParams(0,-2,1));
+        TextView sizeValue=text(size[0]+"%",14,accent(),true);
+        sizeHeader.addView(sizeValue,new LinearLayout.LayoutParams(-2,-2));
+        sizeCard.addView(sizeHeader,new LinearLayout.LayoutParams(-1,-2));
+        SeekBar scale=new SeekBar(this);
+        scale.setMax((MonitorOptions.MAX_SIZE-MonitorOptions.MIN_SIZE)/MonitorOptions.SIZE_STEP);
+        scale.setProgress((size[0]-MonitorOptions.MIN_SIZE)/MonitorOptions.SIZE_STEP);
+        scale.setProgressTintList(ColorStateList.valueOf(accent()));
+        scale.setThumbTintList(ColorStateList.valueOf(accent()));
+        scale.setProgressBackgroundTintList(ColorStateList.valueOf(muted()));
+        scale.setContentDescription("Размер плавающего окна");
+        scale.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            @Override public void onProgressChanged(SeekBar bar,int progress,boolean fromUser){
+                size[0]=MonitorOptions.MIN_SIZE+progress*MonitorOptions.SIZE_STEP;
+                sizeValue.setText(size[0]+"%");
+                if(Build.VERSION.SDK_INT>=30)bar.setStateDescription(size[0]+"%");
+            }
+            @Override public void onStartTrackingTouch(SeekBar bar){}
+            @Override public void onStopTrackingTouch(SeekBar bar){}
+        });
+        if(Build.VERSION.SDK_INT>=30)scale.setStateDescription(size[0]+"%");
+        sizeCard.addView(scale,new LinearLayout.LayoutParams(-1,dp(40)));
+        items.addView(sizeCard,new LinearLayout.LayoutParams(-1,-2));
+        gap(items,8);
 
         for(int i=0;i<MonitorOptions.LABELS.length;i++){
             final int bit=1<<i;

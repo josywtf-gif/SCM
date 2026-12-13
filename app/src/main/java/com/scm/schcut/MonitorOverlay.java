@@ -35,7 +35,9 @@ public final class MonitorOverlay extends Service {
     private int mask=MonitorOptions.DEFAULT;
     private String cpu="—",load="—",gpu="—";
     private final SharedPreferences.OnSharedPreferenceChangeListener metricsChanged=(prefs,key)->{
-        if(MonitorOptions.KEY.equals(key)&&running){
+        if(!running)return;
+        if(MonitorOptions.SIZE_KEY.equals(key)){applySize();return;}
+        if(MonitorOptions.KEY.equals(key)){
             mask=MonitorOptions.selected(this);
             if(!MonitorOptions.has(mask,MonitorOptions.CPU_TEMP))cpu="—";
             if(!MonitorOptions.has(mask,MonitorOptions.CPU_LOAD))load="—";
@@ -111,12 +113,11 @@ public final class MonitorOverlay extends Service {
                 windowContext=createDisplayContext(display).createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,null);
             }
             wm=windowContext.getSystemService(WindowManager.class);
-            view=new TextView(windowContext);view.setTextColor(Color.WHITE);view.setTextSize(12);
+            view=new TextView(windowContext);view.setTextColor(Color.WHITE);
             view.setTypeface(Typeface.MONOSPACE,Typeface.BOLD);view.setIncludeFontPadding(false);
-            view.setPadding(dp(7),dp(5),dp(7),dp(5));view.setLineSpacing(dp(2),1);
+            applySize();
             mask=MonitorOptions.selected(this);
             cpu=load=gpu="—";renderMetrics();
-            GradientDrawable bg=new GradientDrawable();bg.setColor(0xE8171420);bg.setCornerRadius(dp(8));view.setBackground(bg);
             view.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             params=new WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT,WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -141,6 +142,15 @@ public final class MonitorOverlay extends Service {
         return START_NOT_STICKY;
     }
     private int dp(float d){return Math.round(d*(windowContext==null?getResources():windowContext.getResources()).getDisplayMetrics().density);}
+    private void applySize(){
+        if(view==null)return;
+        float scale=MonitorOptions.size(this)/100f;
+        view.setTextSize(12*scale);
+        view.setPadding(dp(7*scale),dp(5*scale),dp(7*scale),dp(5*scale));
+        view.setLineSpacing(dp(2*scale),1);
+        GradientDrawable bg=new GradientDrawable();bg.setColor(0xE8171420);
+        bg.setCornerRadius(dp(8*scale));view.setBackground(bg);
+    }
     private void pauseSampling(){
         screenOn=false;generation++;main.removeCallbacksAndMessages(null);MonitorAccess.retain(false);
         if(view!=null)view.setVisibility(View.INVISIBLE);
@@ -226,6 +236,7 @@ public final class MonitorOverlay extends Service {
     @Override public void onConfigurationChanged(Configuration c){
         super.onConfigurationChanged(c);
         if(view!=null&&wm!=null&&params!=null){
+            applySize();
             params.x=dp(5);params.y=dp(5);
             try{wm.updateViewLayout(view,params);}catch(RuntimeException ignored){}
         }

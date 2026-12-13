@@ -14,6 +14,15 @@ public class MonitorOptionsTest {
         assertEquals(255, MonitorOptions.normalize(255));
         assertEquals(511, MonitorOptions.normalize(511));
     }
+    @Test public void overlaySizeUsesBoundedFivePercentSteps(){
+        assertEquals(100,MonitorOptions.DEFAULT_SIZE);
+        assertEquals(75,MonitorOptions.normalizeSize(Integer.MIN_VALUE));
+        assertEquals(75,MonitorOptions.normalizeSize(75));
+        assertEquals(100,MonitorOptions.normalizeSize(98));
+        assertEquals(105,MonitorOptions.normalizeSize(103));
+        assertEquals(150,MonitorOptions.normalizeSize(Integer.MAX_VALUE));
+        for(int size=75;size<=150;size+=5)assertEquals(size,MonitorOptions.normalizeSize(size));
+    }
     @Test public void batteryPercentageSupportsScaleAndBoundaries(){
         assertEquals(0, MonitorOptions.batteryPercent(0,100));
         assertEquals(100, MonitorOptions.batteryPercent(100,100));

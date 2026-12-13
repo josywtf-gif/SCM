@@ -147,3 +147,5 @@ jobs:
 # Release: selectable battery charge percentage in monitoring overlay
 
 # Release: selectable 30 or 60 Hz refresh-rate tile
+
+# Release: adjustable monitoring overlay size and removal of the system settings tab

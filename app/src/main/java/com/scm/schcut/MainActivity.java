@@ -955,11 +955,8 @@ public final class MainActivity extends Activity {
         }
     }
     private void batteryBar(LinearLayout parent,double share,int height){
-        batteryBar(parent,share,height,false);
-    }
-    private void batteryBar(LinearLayout parent,double share,int height,boolean split){
         android.widget.FrameLayout track=new android.widget.FrameLayout(this);
-        GradientDrawable background=new GradientDrawable();background.setColor((muted()&0x00ffffff)|(split&&Double.isFinite(share)?0xAA000000:0x33000000));
+        GradientDrawable background=new GradientDrawable();background.setColor((muted()&0x00ffffff)|0x33000000);
         background.setCornerRadius(dp(height)/2f);track.setBackground(background);
         track.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         if(Double.isFinite(share)&&share>0){
@@ -1110,7 +1107,7 @@ public final class MainActivity extends Activity {
         long time=p.getLong(mode+"Time",0);int loss=p.getInt(mode+"Loss",0);
         labels.addView(text(batteryDuration(time)+" • "+batteryRate(screenRate(p,mode)),12,muted(),false));
         row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
-        TextView amount=text(time>0&&loss>=0?"−"+loss+"%":"—",19,fg(),true);
+        TextView amount=text(time>0?(loss>0?"−"+loss+"%":loss==0?"0%":"+"+(-(long)loss)+"%"):"—",19,fg(),true);
         amount.setPadding(dp(6),0,0,0);row.addView(amount);parent.addView(row);
     }
     private String previousBatteryPeriod(SharedPreferences p,SharedPreferences telemetry){
@@ -1129,10 +1126,7 @@ public final class MainActivity extends Activity {
         return same?date.format(from)+" • "+time.format(from)+" – "+time.format(to):
             date.format(from)+" "+time.format(from)+" – "+date.format(to)+" "+time.format(to);
     }
-    private void weeklyBatteryCard(LinearLayout items){
-        BatteryWeek.Summary week=BatteryWeekHistory.summary(this);
-        LinearLayout panel=card(items);
-        panel.addView(text("За последние 7 дней",18,fg(),true));gap(panel,5);
+    private void weeklyBatteryDetails(LinearLayout panel,BatteryWeek.Summary week){
         panel.addView(text("Учтено: "+batteryDuration(week.observed()),12,muted(),false));gap(panel,12);
         boolean has=week.observed()>0||week.used>0||week.charged>0;
         LinearLayout energy=horizontal();
@@ -1173,60 +1167,57 @@ public final class MainActivity extends Activity {
             TextView stamp=text(stampText,11,muted(),false);
             stamp.setGravity(Gravity.END);overview.addView(stamp,new LinearLayout.LayoutParams(-1,-2));gap(overview,4);
         }
-        overview.addView(text(valid?start+"% → "+end+"%":"Нет данных",28,accent(),true));gap(overview,4);
-        overview.addView(text((frozen?"Время разряда: ":"Время наблюдения: ")+batteryDuration(duration),14,muted(),false));
-        gap(overview,10);
+        LinearLayout summary=horizontal();
+        batteryMetric(summary,frozen?"Заряд в конце":"Заряд",valid?end+"%":"—",true);
+        batteryMetric(summary,"Израсходовано",valid&&loss>=0?loss+"%":"—",true);
+        overview.addView(summary);gap(overview,4);
+        overview.addView(text((valid?"С "+start+"% • ":"")+batteryDuration(duration),12,muted(),false));
+        gap(overview,8);
         long remaining=Double.isFinite(rate)&&rate>0&&end>=0?(long)(end/rate*3600000d):0;
         long powerTime=tele.getLong("powerTime",0);
         double averagePower=powerTime>0?tele.getFloat("wattMillis",0)/powerTime:Double.NaN;
-        LinearLayout metrics=horizontal();batteryMetric(metrics,"Средний расход",batteryRate(rate),true);
-        batteryMetric(metrics,"Осталось примерно",!frozen&&remaining>0?batteryDuration(remaining):"—",false);overview.addView(metrics);gap(overview,12);
-        LinearLayout graphDetails=vertical();boolean graphOpen=batteryExpanded.contains("batteryGraph");
-        graphDetails.setVisibility(graphOpen?View.VISIBLE:View.GONE);
-        BatteryGraph graph=new BatteryGraph(this,BatteryTelemetry.points(tele),accent(),muted());
-        graphDetails.addView(graph,new LinearLayout.LayoutParams(-1,dp(120)));gap(graphDetails,8);
-        TextView graphToggle=text(graphOpen?"Скрыть график":"График заряда ›",13,accent(),true);
-        graphToggle.setMinHeight(dp(40));graphToggle.setGravity(Gravity.CENTER_VERTICAL);graphToggle.setFocusable(true);
-        graphToggle.setOnClickListener(v->{
-            boolean open=graphDetails.getVisibility()!=View.VISIBLE;
-            graphDetails.setVisibility(open?View.VISIBLE:View.GONE);
-            graphToggle.setText(open?"Скрыть график":"График заряда ›");
-            if(open)batteryExpanded.add("batteryGraph");else batteryExpanded.remove("batteryGraph");
-        });pressMotion(graphToggle);overview.addView(graphToggle);overview.addView(graphDetails);
+        BatteryGraph graph=new BatteryGraph(this,BatteryTelemetry.graphPoints(tele),accent(),muted());
+        overview.addView(graph,new LinearLayout.LayoutParams(-1,dp(148)));
+        TextView graphInfo=text("Нажмите на график, чтобы увидеть замер",11,muted(),false);
+        overview.addView(graphInfo);graph.setSelectionListener(graphInfo::setText);
+        gap(overview,10);
+        screenLine(overview,tele,"on","Экран включён");gap(overview,8);
+        screenLine(overview,tele,"off","Экран выключен");
+        gap(overview,10);
+        LinearLayout average=horizontal();
+        batteryMetric(average,"Средний расход",batteryRate(rate),true);
+        overview.addView(average);
         if(duration<BatteryUsage.MIN_RATE_TIME){gap(overview,4);overview.addView(text("Расход/ч — после 10 мин.",12,muted(),false));}
-        if(frozen){gap(overview,4);overview.addView(text(active?"Новый цикл после отключения зарядки.":"Новый цикл после включения сбора.",12,muted(),false));}
-        LinearLayout screen=card(items);
-        int onLoss=tele.getInt("onLoss",0),offLoss=tele.getInt("offLoss",0);
-        screen.addView(text("Расход заряда по режимам",17,fg(),true));gap(screen,9);
-        batteryBar(screen,BatteryUsage.screenShare(onLoss,offLoss),10,true);gap(screen,10);
-        screenLine(screen,tele,"on","Экран включён");gap(screen,8);
-        screenLine(screen,tele,"off","Экран выключен");
         if(tele.getLong("offTime",0)>=1800000&&screenRate(tele,"off")>=3){
-            gap(screen,8);screen.addView(text("Повышенный расход при выключенном экране (ориентир от 3%/ч).",12,accent(),false));
+            gap(overview,6);overview.addView(text("Повышенный расход при выключенном экране.",12,accent(),false));
         }
-        gap(screen,6);screen.addView(text("Весь смартфон, не только дисплей.",11,muted(),false));
-        if(p.contains("error")){items.addView(text("Данные Android: "+p.getString("error","Нет данных"),13,muted(),false));gap(items,8);}
-        LinearLayout components=card(items);
-        components.addView(text("Компоненты смартфона",18,fg(),true));gap(components,5);
-        components.addView(text("Доля расхода • оценка Android",12,muted(),false));gap(components,9);
-        batteryRows(components,data,"component:",total,hours);
-        LinearLayout apps=card(items);
-        apps.addView(text("По программам",18,fg(),true));gap(apps,5);
-        apps.addView(text("Доля расхода • оценка Android",12,muted(),false));gap(apps,9);
-        LinearLayout appList=vertical();apps.addView(appList,new LinearLayout.LayoutParams(-1,-2));
-        batteryRows(appList,data,"uid:",total,hours);
-        gap(apps,5);apps.addView(text("Не суммируется с компонентами.",11,muted(),false));
-        weeklyBatteryCard(items);
+        if(frozen){gap(overview,4);overview.addView(text(active?"Новый цикл после отключения зарядки.":"Новый цикл после включения сбора.",12,muted(),false));}
+        batteryExpandable(items,"Приложения","",content->{
+            if(p.contains("error")){content.addView(text("Данные Android: "+p.getString("error","Нет данных"),12,muted(),false));gap(content,6);}
+            content.addView(text("Доля расхода • оценка Android",12,muted(),false));gap(content,8);
+            LinearLayout appList=vertical();content.addView(appList,new LinearLayout.LayoutParams(-1,-2));
+            batteryRows(appList,data,"uid:",total,hours);
+            gap(content,5);content.addView(text("Не суммируется с компонентами.",11,muted(),false));
+        });
+        batteryExpandable(items,"Компоненты смартфона","",content->{
+            if(p.contains("error")){content.addView(text("Данные Android: "+p.getString("error","Нет данных"),12,muted(),false));gap(content,6);}
+            content.addView(text("Доля расхода • оценка Android",12,muted(),false));gap(content,8);
+            batteryRows(content,data,"component:",total,hours);
+            gap(content,5);content.addView(text("Дисплей — отдельный компонент; расход при включённом экране относится ко всему смартфону.",11,muted(),false));
+        });
+        BatteryWeek.Summary week=BatteryWeekHistory.summary(this);
+        batteryExpandable(items,"Последние 7 дней","",content->weeklyBatteryDetails(content,week));
         long count=tele.getLong("tempCount",0);
         double avgTemp=count>0?tele.getLong("tempSum",0)/10d/count:Double.NaN;
-        batteryExpandable(items,"Температура батареи",Double.isFinite(avgTemp)?"Средняя "+batteryNumber(avgTemp)+" °C":"Нет измерений",content->{
+        batteryExpandable(items,"Дополнительные показатели","Температура и питание",content->{
+            if(!frozen&&remaining>0){content.addView(text("Осталось примерно: "+batteryDuration(remaining),14,fg(),false));gap(content,8);}
+            content.addView(text("Температура батареи",15,fg(),true));gap(content,5);
             if(count>0){
                 content.addView(text("Минимальная: "+batteryNumber(tele.getInt("tempMin",0)/10d)+" °C",14,fg(),false));gap(content,4);
                 content.addView(text("Средняя по замерам: "+batteryNumber(avgTemp)+" °C",14,fg(),false));gap(content,4);
                 content.addView(text("Максимальная: "+batteryNumber(tele.getInt("tempMax",0)/10d)+" °C",14,fg(),false));
             }else content.addView(text("Нет данных",13,muted(),false));
-        });
-        batteryExpandable(items,"Энергопотребление","Ток, напряжение, мощность",content->{
+            gap(content,10);content.addView(text("Энергопотребление",15,fg(),true));gap(content,5);
             int current=tele.getInt("current",Integer.MIN_VALUE),voltage=tele.getInt("voltage",-1),charge=tele.getInt("charge",Integer.MIN_VALUE);
             if(current!=Integer.MIN_VALUE)content.addView(text("Последний ток: "+batteryNumber(current/1000d)+" мА",14,fg(),false));
             if(voltage>0)content.addView(text("Напряжение: "+batteryNumber(voltage/1000d)+" В",14,fg(),false));

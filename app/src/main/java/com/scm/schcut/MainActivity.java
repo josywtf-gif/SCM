@@ -851,6 +851,7 @@ public final class MainActivity extends Activity {
         if(batteryPageGeneration!=generation){batteryExpanded.clear();batteryPageGeneration=generation;}
         renderBatteryPage(batteryPageItems);
     }
+    private String batterySmallAmount(double v){return v>0&&v<.1?"<0,1":batteryNumber(v);}
     private String batteryNumber(double v){return String.format(java.util.Locale.getDefault(),"%.1f",v);}
     private String[] batteryPackages(String id){
         int uid=BatteryUsage.uid(id);
@@ -933,13 +934,13 @@ public final class MainActivity extends Activity {
             ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
             bar.setMax(1000);bar.setProgress((int)Math.min(1000,Math.max(0,share*10)));bar.setProgressTintList(ColorStateList.valueOf(accent()));
             item.addView(bar,new LinearLayout.LayoutParams(-1,dp(8)));gap(item,3);
-            item.addView(text(batteryNumber(amount)+" мА·ч (оценка)"+(hours>=1d/6?" • "+(amount/hours<.1?"<0,1":batteryNumber(amount/hours))+" мА·ч/ч":""),12,muted(),false));
+            item.addView(text(batterySmallAmount(amount)+" мА·ч (оценка)"+(hours>=1d/6?" • "+batterySmallAmount(amount/hours)+" мА·ч/ч":""),12,muted(),false));
             if(prefix.equals("uid:")){
                 String[] states={"fg","bg","fgs","cached"};String[] stateLabels={"Активно","Фон","Фоновая служба (FGS)","Кэш"};
                 java.util.ArrayList<String> stateValues=new java.util.ArrayList<>();
                 for(int n=0;n<states.length;n++){
                     Double value=data.get("state:"+key+":"+states[n]);
-                    if(value!=null&&BatteryUsage.visibleApp(value))stateValues.add(stateLabels[n]+": "+batteryNumber(value)+" мА·ч");
+                    if(value!=null&&BatteryUsage.visibleApp(value))stateValues.add(stateLabels[n]+": "+batterySmallAmount(value)+" мА·ч");
                 }
                 if(!stateValues.isEmpty())item.addView(text(android.text.TextUtils.join(" • ",stateValues),12,muted(),false));
             }
@@ -1034,7 +1035,7 @@ public final class MainActivity extends Activity {
         final double appTotal=total>0?total:uidTotal;
         batteryExpandable(items,"Приложения",appCount+" групп и приложений",content->{
             batteryRows(content,data,"uid:",appTotal,hours);
-            content.addView(text("Показаны приложения с расходом от 0,1 мА·ч. Меньшие значения накапливаются и появятся при достижении порога. Расход в фоне и активном режиме доступен при наличии разбивки Android. Общие UID учитываются вместе.",12,muted(),false));
+            content.addView(text("Показаны все приложения с положительным расходом по данным Android. Малые значения отображаются как <0,1; нулевые скрыты. Расход в фоне и активном режиме доступен при наличии разбивки Android. Общие UID учитываются вместе.",12,muted(),false));
         });
         batteryExpandable(items,"Компоненты устройства",componentCount+" показателей",content->batteryRows(content,data,"component:",total,hours));
         long count=tele.getLong("tempCount",0);

@@ -8,7 +8,8 @@ import android.widget.Toast;
 
 public final class ProtectionService extends Service {
     static final String STATE_CHANGED="com.scm.schcut.PROTECTION_STATE_CHANGED";
-    private static final String STOP="com.scm.schcut.PROTECTION_STOP", STATUS_CHANNEL="scm_protection_status", ALERT_CHANNEL="scm_protection_alert";
+    private static final String STOP="com.scm.schcut.PROTECTION_STOP", STATUS_CHANNEL="scm_protection_status";
+    static final String ALERT_CHANNEL="scm_protection_alert";
     private static final int STATUS=820,HOT_NOTICE=821,LOW_NOTICE=822;
     private static boolean active,starting;
     private static final Handler MAIN=new Handler(Looper.getMainLooper());
@@ -29,13 +30,41 @@ public final class ProtectionService extends Service {
     private static void clearWatchdog(){if(watchdog!=null){MAIN.removeCallbacks(watchdog);watchdog=null;}}
     private static void channels(Context c){
         NotificationManager nm=c.getSystemService(NotificationManager.class);
-        NotificationChannel status=new NotificationChannel(STATUS_CHANNEL,"Защита • состояние",NotificationManager.IMPORTANCE_LOW);
-        status.setShowBadge(false);
-        NotificationChannel alert=new NotificationChannel(ALERT_CHANNEL,"Защита • предупреждения",NotificationManager.IMPORTANCE_HIGH);
-        alert.enableVibration(true);
-        alert.setSound(android.provider.Settings.System.DEFAULT_NOTIFICATION_URI,
-            new android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION).build());
-        nm.createNotificationChannel(status);nm.createNotificationChannel(alert);
+        // Never recreate existing channels on battery events: preserve user settings and DND bypass.
+        if(nm.getNotificationChannel(STATUS_CHANNEL)==null){
+            NotificationChannel status=new NotificationChannel(STATUS_CHANNEL,"Защита • состояние",NotificationManager.IMPORTANCE_LOW);
+            status.setShowBadge(false);
+            nm.createNotificationChannel(status);
+        }
+        if(nm.getNotificationChannel(ALERT_CHANNEL)==null){
+            NotificationChannel alert=new NotificationChannel(ALERT_CHANNEL,"Защита • предупреждения",NotificationManager.IMPORTANCE_HIGH);
+            alert.enableVibration(true);
+            alert.setSound(android.provider.Settings.System.DEFAULT_NOTIFICATION_URI,
+                new android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION).build());
+            if(nm.isNotificationPolicyAccessGranted())alert.setBypassDnd(true);
+            nm.createNotificationChannel(alert);
+        }
+    }
+    static boolean dndBypass(Context c){
+        NotificationChannel channel=c.getSystemService(NotificationManager.class).getNotificationChannel(ALERT_CHANNEL);
+        return channel!=null&&channel.canBypassDnd();
+    }
+    static boolean policyAccess(Context c){
+        return c.getSystemService(NotificationManager.class).isNotificationPolicyAccessGranted();
+    }
+    // Called only during explicit user setup, never change the global interruption filter or policy.
+    static boolean configureDnd(Context c){
+        channels(c);
+        if(dndBypass(c))return true;
+        NotificationManager nm=c.getSystemService(NotificationManager.class);
+        if(!nm.isNotificationPolicyAccessGranted())return false;
+        NotificationChannel alert=nm.getNotificationChannel(ALERT_CHANNEL);
+        if(alert==null)return false;
+        try{
+            alert.setBypassDnd(true);
+            nm.createNotificationChannel(alert);
+        }catch(RuntimeException ignored){}
+        return dndBypass(c);
     }
     static boolean alertsAvailable(Context c){
         channels(c);

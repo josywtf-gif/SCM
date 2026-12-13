@@ -38,6 +38,7 @@ public final class MainActivity extends Activity {
     private SharedPreferences prefs;
     private boolean dark, updateBusy, promptInFlight, shizukuAsked, installAsked, permissionDialog, externalPermission, resumed, tileChanging;
     private boolean monitorChanging, monitorSyncing, monitorPermissionPending, monitorPermissionOnly;
+    private boolean protectionDndPending;
     private static final int PAGE_SHORTCUTS=0, PAGE_SETTINGS=1, PAGE_APPS=2;
     private int page=PAGE_SHORTCUTS, settingsReturnPage=PAGE_SHORTCUTS, percent=-1, renderedPage=-1;
     private UpdatePhase displayedUpdatePhase;
@@ -109,6 +110,7 @@ public final class MainActivity extends Activity {
             appsOffset=b.getInt("appsOffset",0);
             monitorPermissionPending=b.getBoolean("monitorPending",false);
             monitorPermissionOnly=b.getBoolean("monitorPermissionOnly",false);
+            protectionDndPending=b.getBoolean("protectionDndPending",false);
         }
         if(getIntent().getBooleanExtra("monitor_permission",false)){monitorPermissionOnly=true;getIntent().removeExtra("monitor_permission");}
         render();
@@ -121,6 +123,11 @@ public final class MainActivity extends Activity {
         resumed=true;
         if(waves!=null) waves.setRunning(true);
         externalPermission=false;
+        if(protectionDndPending){
+            protectionDndPending=false;
+            if(ProtectionService.configureDnd(this))toast("Исключение для предупреждений включено");
+            else toast("Исключение не включено. Проверьте настройки предупреждений защиты.");
+        }
         if(root!=null&&page!=PAGE_APPS) render();
         if(page==PAGE_APPS&&!appsLoading)refreshApps();
         root.post(()->{if(resumed){
@@ -143,7 +150,7 @@ public final class MainActivity extends Activity {
         else if(page==PAGE_APPS) navigate(PAGE_SHORTCUTS);
         else super.onBackPressed();
     }
-    @Override protected void onSaveInstanceState(Bundle out) { rememberAppsPosition();out.putString("appsQuery",appsQuery);out.putInt("appsPosition",appsPosition);out.putInt("appsOffset",appsOffset);out.putInt("page",page);out.putInt("settingsReturnPage",settingsReturnPage);out.putBoolean("monitorPending",monitorPermissionPending);out.putBoolean("monitorPermissionOnly",monitorPermissionOnly);super.onSaveInstanceState(out); }
+    @Override protected void onSaveInstanceState(Bundle out) { rememberAppsPosition();out.putString("appsQuery",appsQuery);out.putInt("appsPosition",appsPosition);out.putInt("appsOffset",appsOffset);out.putInt("page",page);out.putInt("settingsReturnPage",settingsReturnPage);out.putBoolean("monitorPending",monitorPermissionPending);out.putBoolean("monitorPermissionOnly",monitorPermissionOnly);out.putBoolean("protectionDndPending",protectionDndPending);super.onSaveInstanceState(out); }
     @Override protected void onNewIntent(Intent intent){
         super.onNewIntent(intent);setIntent(intent);
         if(intent.getBooleanExtra("monitor_permission",false)){
@@ -761,7 +768,37 @@ public final class MainActivity extends Activity {
             catch(RuntimeException ignored){}
             return;
         }
-        try{ProtectionService.start(this);}catch(RuntimeException e){toast("Не удалось включить защиту");}
+        try{
+            boolean bypass=ProtectionService.configureDnd(this);
+            ProtectionService.start(this);
+            if(!bypass)offerProtectionDnd();
+        }catch(RuntimeException e){toast("Не удалось включить защиту");}
+    }
+    private void offerProtectionDnd(){
+        if(permissionDialog||isFinishing()||isDestroyed())return;
+        permissionDialog=true;
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Предупреждения в режиме «Не беспокоить»")
+            .setMessage("Разрешите SCM исключение только для предупреждений о батарее. Сам режим «Не беспокоить» и остальные уведомления не изменятся.")
+            .setPositiveButton("Настроить",(d,w)->openProtectionDndSettings())
+            .setNegativeButton("Позже",null).create();
+        dialog.setOnDismissListener(d->permissionDialog=false);
+        showAnimatedDialog(dialog);
+    }
+    private void openProtectionDndSettings(){
+        if(ProtectionService.configureDnd(this)){
+            toast("Исключение для предупреждений включено");render();return;
+        }
+        boolean access=ProtectionService.policyAccess(this);
+        Intent settings=access?new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName())
+            .putExtra(Settings.EXTRA_CHANNEL_ID,ProtectionService.ALERT_CHANNEL):
+            new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS);
+        try{
+            externalPermission=true;protectionDndPending=true;startActivity(settings);
+        }catch(RuntimeException e){
+            externalPermission=false;protectionDndPending=false;
+            toast("Откройте настройки Android: Не беспокоить → исключения для SCM");
+        }
     }
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){
         super.onRequestPermissionsResult(request,permissions,results);
@@ -817,6 +854,17 @@ public final class MainActivity extends Activity {
         }
         gap(items,5);
         items.addView(text("Звуковое предупреждение и вибрация по настройкам Android. Работает независимо от мониторинга.",13,muted(),false));
+        gap(items,10);
+        boolean bypass=ProtectionService.dndBypass(this);
+        items.addView(text(bypass?"Не беспокоить • исключение разрешено":"Не беспокоить • исключение не настроено",13,bypass?accent():muted(),true));
+        if(!bypass)addButton(items,"Разрешить предупреждения",false,()->{dialog.dismiss();openProtectionDndSettings();});
+        else addButton(items,"Настройки предупреждений",false,()->{
+            dialog.dismiss();
+            try{startActivity(new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName())
+                .putExtra(Settings.EXTRA_CHANNEL_ID,ProtectionService.ALERT_CHANNEL));}
+            catch(RuntimeException e){toast("Откройте настройки уведомлений SCM");}
+        });
         showGlassDialog(dialog,panel);
     }
     private String monitorCountLabel(int count){return count+" "+(count==1?"показатель":count<=4?"показателя":"показателей");}

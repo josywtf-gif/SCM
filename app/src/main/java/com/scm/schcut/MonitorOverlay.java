@@ -23,7 +23,7 @@ public final class MonitorOverlay extends Service {
     private static Runnable watchdog;
     private int serviceToken;
     private static final int NOTICE=810;
-    private static final String STOP="com.scm.schcut.MONITOR_STOP",CHANNEL="scm_monitor";
+    private static final String STOP="com.scm.schcut.MONITOR_STOP",CHANNEL="scm_monitor_high";
     private final Handler main=new Handler(Looper.getMainLooper());
     private WindowManager wm;
     private Context windowContext;
@@ -96,12 +96,11 @@ public final class MonitorOverlay extends Service {
         if(running)releaseWindow();
         serviceToken=token;
         try{
-            NotificationManager nm=getSystemService(NotificationManager.class);
-            nm.createNotificationChannel(new NotificationChannel(CHANNEL,"Мониторинг SCM",NotificationManager.IMPORTANCE_LOW));
+            OngoingNotifications.statusChannel(this,CHANNEL,"Мониторинг SCM");
             PendingIntent stop=PendingIntent.getService(this,82,new Intent(this,MonitorOverlay.class).setAction(STOP),PendingIntent.FLAG_IMMUTABLE);
-            Notification notification=new Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.ic_monitor)
+            Notification notification=OngoingNotifications.status(this,CHANNEL).setSmallIcon(R.drawable.ic_monitor)
                 .setContentTitle("Мониторинг SCM").setContentText("Показатели поверх приложений")
-                .setOngoing(true).addAction(new Notification.Action.Builder(R.drawable.ic_monitor,"Выключить",stop).build()).build();
+                .addAction(new Notification.Action.Builder(R.drawable.ic_monitor,"Выключить",stop).build()).build();
             if(Build.VERSION.SDK_INT>=34)startForeground(NOTICE,notification,ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
             else startForeground(NOTICE,notification);
             if(token!=requestToken||!starting){stopSelf(id);return START_NOT_STICKY;}

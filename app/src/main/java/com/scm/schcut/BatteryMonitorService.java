@@ -10,7 +10,7 @@ import rikka.shizuku.Shizuku;
 
 public final class BatteryMonitorService extends Service {
     static final String STATE_CHANGED="com.scm.schcut.BATTERY_MONITOR_CHANGED";
-    private static final String CHANNEL="scm_battery_statistics";
+    private static final String CHANNEL="scm_battery_statistics_high";
     private static final String STOP="com.scm.schcut.BATTERY_MONITOR_STOP";
     private static final int NOTICE=830;
     private static final long INTERVAL=300000;
@@ -76,13 +76,12 @@ public final class BatteryMonitorService extends Service {
         if(intent!=null&&STOP.equals(intent.getAction())){finish();return START_NOT_STICKY;}
         if(running)return START_NOT_STICKY;
         try{
-            NotificationManager nm=getSystemService(NotificationManager.class);
-            if(nm.getNotificationChannel(CHANNEL)==null)nm.createNotificationChannel(new NotificationChannel(CHANNEL,"Статистика батареи",NotificationManager.IMPORTANCE_LOW));
+            OngoingNotifications.statusChannel(this,CHANNEL,"Статистика батареи");
             PendingIntent open=PendingIntent.getActivity(this,830,new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
             PendingIntent off=PendingIntent.getService(this,831,new Intent(this,BatteryMonitorService.class).setAction(STOP),PendingIntent.FLAG_IMMUTABLE);
-            Notification n=new Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.ic_battery_stats)
+            Notification n=OngoingNotifications.status(this,CHANNEL).setSmallIcon(R.drawable.ic_battery_stats)
                 .setContentTitle("Статистика батареи").setContentText("Сбор данных об энергопотреблении")
-                .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
+                .setContentIntent(open)
                 .addAction(new Notification.Action.Builder(R.drawable.ic_battery_stats,"Выключить",off).build()).build();
             if(Build.VERSION.SDK_INT>=34)startForeground(NOTICE,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
             else startForeground(NOTICE,n);

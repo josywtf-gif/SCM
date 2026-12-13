@@ -8,7 +8,7 @@ import android.widget.Toast;
 
 public final class ProtectionService extends Service {
     static final String STATE_CHANGED="com.scm.schcut.PROTECTION_STATE_CHANGED";
-    private static final String STOP="com.scm.schcut.PROTECTION_STOP", STATUS_CHANNEL="scm_protection_status";
+    private static final String STOP="com.scm.schcut.PROTECTION_STOP", STATUS_CHANNEL="scm_protection_status_high";
     static final String ALERT_CHANNEL="scm_protection_alert";
     private static final int STATUS=820,HOT_NOTICE=821,LOW_NOTICE=822;
     private static boolean active,starting;
@@ -31,11 +31,7 @@ public final class ProtectionService extends Service {
     private static void channels(Context c){
         NotificationManager nm=c.getSystemService(NotificationManager.class);
         // Never recreate existing channels on battery events: preserve user settings and DND bypass.
-        if(nm.getNotificationChannel(STATUS_CHANNEL)==null){
-            NotificationChannel status=new NotificationChannel(STATUS_CHANNEL,"Защита • состояние",NotificationManager.IMPORTANCE_LOW);
-            status.setShowBadge(false);
-            nm.createNotificationChannel(status);
-        }
+        OngoingNotifications.statusChannel(c,STATUS_CHANNEL,"Защита • состояние");
         if(nm.getNotificationChannel(ALERT_CHANNEL)==null){
             NotificationChannel alert=new NotificationChannel(ALERT_CHANNEL,"Защита • предупреждения",NotificationManager.IMPORTANCE_HIGH);
             alert.enableVibration(true);
@@ -100,9 +96,9 @@ public final class ProtectionService extends Service {
         try{
             channels(this);
             PendingIntent off=PendingIntent.getService(this,823,new Intent(this,ProtectionService.class).setAction(STOP),PendingIntent.FLAG_IMMUTABLE);
-            Notification n=new Notification.Builder(this,STATUS_CHANNEL).setSmallIcon(R.drawable.ic_protection)
+            Notification n=OngoingNotifications.status(this,STATUS_CHANNEL).setSmallIcon(R.drawable.ic_protection)
                 .setContentTitle("Защита устройства включена").setContentText("Контроль температуры и заряда батареи")
-                .setContentIntent(open()).setOngoing(true).setOnlyAlertOnce(true)
+                .setContentIntent(open())
                 .addAction(new Notification.Action.Builder(R.drawable.ic_protection,"Выключить",off).build()).build();
             if(Build.VERSION.SDK_INT>=34)startForeground(STATUS,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
             else startForeground(STATUS,n);
@@ -143,7 +139,8 @@ public final class ProtectionService extends Service {
         getSystemService(NotificationManager.class).notify(id,new Notification.Builder(this,ALERT_CHANNEL)
             .setSmallIcon(R.drawable.ic_protection).setContentTitle(title).setContentText(message)
             .setStyle(new Notification.BigTextStyle().bigText(message)).setContentIntent(open())
-            .setCategory(Notification.CATEGORY_STATUS).setAutoCancel(true).build());
+            .setCategory(Notification.CATEGORY_STATUS).setPriority(Notification.PRIORITY_HIGH)
+            .setOngoing(true).setAutoCancel(false).setOnlyAlertOnce(true).build());
     }
     private void release(){
         if(options!=null){options.unregisterOnSharedPreferenceChangeListener(changed);options=null;}

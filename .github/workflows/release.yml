@@ -181,3 +181,5 @@ jobs:
 # Release: include floating navigation clearance in the true content scroll range
 
 # Release: freeze statistics on disable and restart with a clean battery cycle on enable
+
+# Release: high-importance ongoing notifications for monitoring, battery and protection

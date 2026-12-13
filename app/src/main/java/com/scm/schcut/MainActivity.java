@@ -1059,6 +1059,10 @@ public final class MainActivity extends Activity {
         batteryMetric(energy,"Израсходовано",has?Math.round(week.used)+"%":"—",true);
         batteryMetric(energy,"Заряжено",has?Math.round(week.charged)+"%":"—",true);
         panel.addView(energy);gap(panel,12);
+        LinearLayout average=horizontal();
+        batteryMetric(average,"Средний расход",batteryRate(week.hourly()),true);
+        batteryMetric(average,"От батареи",week.discharge>0?batteryDuration(week.discharge):"—",false);
+        panel.addView(average);gap(panel,12);
         LinearLayout screen=horizontal();
         batteryMetric(screen,"Экран включён",has?batteryDuration(week.on):"—",false);
         batteryMetric(screen,"Экран выключен",has?batteryDuration(week.off):"—",false);

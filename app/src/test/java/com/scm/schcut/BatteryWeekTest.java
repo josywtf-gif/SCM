@@ -10,6 +10,17 @@ public class BatteryWeekTest {
         BatteryWeek.Summary s=w.summary(a+3*h);
         assertEquals(40,s.used,.001);assertEquals(30,s.charged,.001);
         assertEquals(h,s.on);assertEquals(2*h,s.off);
+        assertEquals(2*h,s.discharge);assertEquals(20,s.hourly(),.001);
+    }
+    @Test public void rateExcludesChargingAndLegacyConsumption(){
+        BatteryWeek w=new BatteryWeek();long a=200*BatteryWeek.HOUR,h=BatteryWeek.HOUR;
+        BatteryWeek.Bucket legacy=w.at(a);legacy.on=h;legacy.used=40;
+        w.interval(a+h,a+2*h,true,true,40,90);
+        assertTrue(Double.isNaN(w.summary(a+2*h).hourly()));
+        w.interval(a+2*h,a+3*h,false,false,90,80);
+        BatteryWeek.Summary s=w.summary(a+3*h);
+        assertEquals(50,s.used,.001);assertEquals(10,s.hourly(),.001);
+        assertEquals(h,s.discharge);
     }
     @Test public void ignoreRecoveryWhileUnpluggedAndLossWhilePlugged(){
         BatteryWeek w=new BatteryWeek();long a=200*BatteryWeek.HOUR;

@@ -187,3 +187,5 @@ jobs:
 # Release: restore dismissed ongoing notifications while the feature remains active
 
 # Release: independent rolling seven-day battery and screen-time statistics
+
+# Release: weekly average drain per unplugged hour with backward-compatible history

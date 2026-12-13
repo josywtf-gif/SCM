@@ -26,6 +26,9 @@ final class BatteryWeekHistory {
                 BatteryWeek.Bucket b=result.at(row.getLong(0));
                 b.on=Math.max(0,row.getLong(1));b.off=Math.max(0,row.getLong(2));
                 b.used=Math.max(0,row.getDouble(3));b.charged=Math.max(0,row.getDouble(4));
+                // Older five-column rows keep their totals; do not invent discharge time.
+                b.discharge=Math.max(0,Math.min(b.on+b.off,row.optLong(5,0)));
+                b.rateUsed=Math.max(0,Math.min(b.used,row.optDouble(6,0)));
             }
         }catch(JSONException ignored){}
         result.prune(System.currentTimeMillis());return result;
@@ -36,7 +39,7 @@ final class BatteryWeekHistory {
         try{
             for(Map.Entry<Long,BatteryWeek.Bucket> entry:week.buckets().entrySet()){
                 BatteryWeek.Bucket b=entry.getValue();
-                rows.put(new JSONArray().put(entry.getKey()).put(b.on).put(b.off).put(b.used).put(b.charged));
+                rows.put(new JSONArray().put(entry.getKey()).put(b.on).put(b.off).put(b.used).put(b.charged).put(b.discharge).put(b.rateUsed));
             }
             prefs(context).edit().putString("hours",rows.toString()).apply();
         }catch(JSONException ignored){}

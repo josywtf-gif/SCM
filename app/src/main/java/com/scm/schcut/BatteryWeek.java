@@ -7,13 +7,14 @@ import java.util.TreeMap;
 final class BatteryWeek {
     static final long HOUR=3600000L, WINDOW=168*HOUR;
     static final class Bucket {
-        long on,off;
-        double used,charged;
+        long on,off,discharge;
+        double used,charged,rateUsed;
     }
     static final class Summary {
-        double used,charged;
-        long on,off;
+        double used,charged,rateUsed;
+        long on,off,discharge;
         long observed(){return on+off;}
+        double hourly(){return BatteryUsage.hourly(rateUsed,discharge);}
     }
     static long hour(long wall){return Math.floorDiv(wall,HOUR)*HOUR;}
     private final TreeMap<Long,Bucket> buckets=new TreeMap<>();
@@ -31,13 +32,19 @@ final class BatteryWeek {
             long end=Math.min(to,hour(cursor)+HOUR);
             Bucket b=at(cursor);
             if(screenOn)b.on+=end-cursor;else b.off+=end-cursor;
+            if(!plugged)b.discharge+=end-cursor;
             cursor=end;
         }
         // Count actual percentage-point changes only in the relevant power state.
         // Attribute a level transition to the observation time, not every hour it spans.
         int delta=newLevel-oldLevel;
         if(plugged&&delta>0)at(to).charged+=delta;
-        if(!plugged&&delta<0)at(to).used-=delta;
+        if(!plugged&&delta<0){
+            Bucket b=at(to);b.used-=delta;
+            // Legacy totals have no matching discharge duration. Rate uses only
+            // consumption observed with the new duration counter.
+            if(to>from)b.rateUsed-=delta;
+        }
         prune(to);
     }
     Summary summary(long now){
@@ -51,6 +58,7 @@ final class BatteryWeek {
             Bucket b=entry.getValue();
             result.on+=Math.round(b.on*fraction);result.off+=Math.round(b.off*fraction);
             result.used+=b.used*fraction;result.charged+=b.charged*fraction;
+            result.discharge+=Math.round(b.discharge*fraction);result.rateUsed+=b.rateUsed*fraction;
         }
         return result;
     }

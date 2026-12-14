@@ -201,3 +201,5 @@ jobs:
 # Release: concise battery statistics without technical explanations
 
 # Release: minimal battery chart with session range, clock labels and inline details
+
+# Release: preserve battery cycles across service recovery and confirm power transitions

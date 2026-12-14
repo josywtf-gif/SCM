@@ -132,6 +132,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed=true;
+        BatteryMonitorService.resumeIfEnabled(this);
         if(waves!=null) waves.setRunning(true);
         externalPermission=false;
         if(protectionDndPending){

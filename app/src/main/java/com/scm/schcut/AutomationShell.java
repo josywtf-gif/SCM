@@ -10,7 +10,18 @@ public final class AutomationShell extends IAutomationShell.Stub {
         List<String> cmd=new ArrayList<>();
         switch(type){
             case 0:case 1:
-                Collections.addAll(cmd,"/system/bin/am","start","--user",String.valueOf(user),"-a","android.intent.action.VIEW","-d",type==0?"happ://connect_without_ui":"happ://disconnect_without_ui","-p","com.happproxy");break;
+                if(value.isEmpty()){
+                    Collections.addAll(cmd,"/system/bin/am","start","--user",String.valueOf(user),"-a","android.intent.action.VIEW","-d",type==0?"happ://connect_without_ui":"happ://disconnect_without_ui","-p","com.happproxy");
+                }else{
+                    String[] parts=value.split("\\|",3);
+                    if(parts.length!=3||!parts[0].matches("[A-Za-z0-9_.$]+/[A-Za-z0-9_.$]+")||!parts[1].matches("[A-Za-z0-9_.$-]+"))
+                        throw new IllegalArgumentException("Некорректная Activity VPN");
+                    String uri=parts[2];
+                    if(uri.length()>4096||!uri.isEmpty()&&(!uri.matches("[A-Za-z][A-Za-z0-9+.-]*:.*")||uri.startsWith("intent:")||uri.startsWith("file:")))throw new IllegalArgumentException("Некорректный URI VPN");
+                    Collections.addAll(cmd,"/system/bin/am","start","--user",String.valueOf(user),"-a",parts[1],"-n",parts[0]);
+                    if(!uri.isEmpty())Collections.addAll(cmd,"-d",uri);
+                }
+                break;
             case 2:case 3:
                 Collections.addAll(cmd,"/system/bin/svc","wifi",type==2?"enable":"disable");break;
             case 5:

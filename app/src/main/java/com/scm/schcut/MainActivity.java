@@ -320,7 +320,7 @@ public final class MainActivity extends Activity {
         root.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         // Only soften the shared decorative backdrop, never the interactive content.
         if(Build.VERSION.SDK_INT>=31)
-            navigationBackdrop.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(dp(5),dp(5),android.graphics.Shader.TileMode.CLAMP));
+            navigationBackdrop.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(dp(3),dp(3),android.graphics.Shader.TileMode.CLAMP));
     }
     private void setNavigationProgress(float value){
         navigationProgress=Math.max(0f,Math.min(1f,value));
@@ -440,12 +440,24 @@ public final class MainActivity extends Activity {
         item.setMinHeight(dp(48));item.setSingleLine(true);
         item.setAutoSizeTextTypeUniformWithConfiguration(11,16,1,android.util.TypedValue.COMPLEX_UNIT_SP);
         item.setSelected(selected);item.setFocusable(true);
-        GradientDrawable highlight=new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-            new int[]{selected?color(dark?"#3DC96C9D":"#36B76B9C"):Color.TRANSPARENT,Color.TRANSPARENT});
-        // No capsule or outline: only the selected row has a soft accent wash.
+        // Elliptical glow fades to zero on all sides, with no rectangular fill.
+        android.graphics.drawable.Drawable highlight=selected?new android.graphics.drawable.Drawable(){
+            final android.graphics.Paint paint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+            @Override public void draw(android.graphics.Canvas canvas){
+                android.graphics.Rect b=getBounds();if(b.isEmpty())return;
+                float rx=b.width()*.5f,ry=b.height()*.5f;
+                paint.setShader(new android.graphics.RadialGradient(0,0,1f,
+                    new int[]{color(dark?"#50C96C9D":"#44B76B9C"),color(dark?"#28A75BB5":"#24B76B9C"),Color.TRANSPARENT},
+                    new float[]{0f,.55f,1f},android.graphics.Shader.TileMode.CLAMP));
+                canvas.save();canvas.translate(b.exactCenterX(),b.exactCenterY());canvas.scale(rx,ry);
+                canvas.drawCircle(0,0,1f,paint);canvas.restore();
+            }
+            @Override public void setAlpha(int a){paint.setAlpha(a);}
+            @Override public void setColorFilter(android.graphics.ColorFilter f){paint.setColorFilter(f);}
+            @Override public int getOpacity(){return android.graphics.PixelFormat.TRANSLUCENT;}
+        }:new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT);
         item.setBackground(new android.graphics.drawable.RippleDrawable(
-            ColorStateList.valueOf(color(dark?"#26FFFFFF":"#19000000")),highlight,
-            new android.graphics.drawable.ColorDrawable(Color.WHITE)));
+            ColorStateList.valueOf(color(dark?"#15FFFFFF":"#12000000")),highlight,null));
         item.setOnClickListener(v->{if(!navigationAnimating&&!drawerDragging)closeNavigation(()->navigate(destination));});
         return item;
     }
@@ -466,10 +478,8 @@ public final class MainActivity extends Activity {
         navigationHost.addView(navigationScrim,new FrameLayout.LayoutParams(-1,-1));
         navigationScrim.setVisibility(View.GONE);navigationScrim.setOnClickListener(v->closeNavigation(null));
         navigationPanel=vertical();
-        int tint=bg()&0x00FFFFFF;
-        navigationPanel.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-            new int[]{0xBA000000|tint,0xA9000000|tint,0xA0000000|tint,0x94000000|tint,
-                0x80000000|tint,0x54000000|tint,0x16000000|tint,tint}));
+        // Both regions use the same uninterrupted stationary background.
+        navigationPanel.setBackgroundColor(Color.TRANSPARENT);
         navigationPanel.setPadding(dp(12)+insetLeft,dp(14)+insetTop,dp(30),dp(12)+insetBottom);
         ScrollView navScroll=new ScrollView(this);navScroll.setFillViewport(true);navScroll.setVerticalScrollBarEnabled(false);
         LinearLayout items=vertical();navScroll.addView(items,new ScrollView.LayoutParams(-1,-2));
@@ -507,12 +517,17 @@ public final class MainActivity extends Activity {
         java.util.List<AutomationRules.Rule> rules=AutomationRules.load(this);
         for(AutomationRules.Rule rule:rules){
             LinearLayout c=card(body),row=horizontal(),labels=vertical();
-            labels.addView(text(rule.name.isEmpty()?AutomationRules.TRIGGERS[rule.trigger]:rule.name,18,fg(),true));
-            gap(labels,5);labels.addView(text("При: "+AutomationRules.TRIGGERS[rule.trigger],14,muted(),false));
-            for(AutomationRules.Step step:rule.steps){gap(labels,3);labels.addView(text("› "+step.label(),14,fg(),false));}
-            if(rule.condition!=0){gap(labels,4);labels.addView(text(AutomationRules.CONDITIONS[rule.condition],13,muted(),false));}
+            int h=Math.round(132*Math.max(1f,getResources().getConfiguration().fontScale));
+            c.setLayoutParams(new LinearLayout.LayoutParams(-1,dp(h)));c.setGravity(Gravity.CENTER_VERTICAL);pad(c,14);
+            TextView title=automationLine(rule.name.isEmpty()?AutomationRules.TRIGGERS[rule.trigger]:rule.name,18,fg(),true);
+            labels.addView(title);gap(labels,3);
+            labels.addView(automationLine("При: "+AutomationRules.TRIGGERS[rule.trigger],14,muted(),false));
+            AutomationRules.Step first=rule.steps.get(0);
+            String summary=first.label()+(rule.steps.size()>1?"  +"+(rule.steps.size()-1):"");
+            if(rule.condition!=0)summary+=" · "+AutomationRules.CONDITIONS[rule.condition];
+            gap(labels,3);labels.addView(automationLine("› "+summary,14,fg(),false));
             String status=AutomationRules.status(this,rule.id);
-            if(rule.enabled&&!status.isEmpty()){gap(labels,5);labels.addView(text(status,12,muted(),false));}
+            gap(labels,3);labels.addView(automationLine(!rule.enabled?"Выключено":status.isEmpty()?"Ожидание события":status,12,muted(),false));
             row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
             Switch enabled=new Switch(this);enabled.setChecked(rule.enabled);
             enabled.setContentDescription("Включить "+rule.name);enabled.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
@@ -523,27 +538,115 @@ public final class MainActivity extends Activity {
         }
         if(rules.isEmpty()){
             LinearLayout empty=card(body);empty.addView(text("Нет автоматизаций",19,fg(),true));
-            addButton(empty,"VPN при отключении Wi-Fi",false,()->{AutomationRules.template(this);AutomationService.sync(this);render();});
+            addButton(empty,"VPN при отключении Wi-Fi",false,()->chooseVpnStep(0,null,on->chooseVpnStep(1,null,off->{
+                AutomationRules.put(this,new AutomationRules.Rule(java.util.UUID.randomUUID().toString(),"VPN вне Wi-Fi",1,0,true,java.util.Collections.singletonList(on)));
+                AutomationRules.put(this,new AutomationRules.Rule(java.util.UUID.randomUUID().toString(),"VPN при Wi-Fi",0,0,true,java.util.Collections.singletonList(off)));
+                AutomationService.sync(this);render();
+            })));
         }
         if(AutomationRules.active(this)&&!RateController.ready()){
             LinearLayout access=card(body);access.addView(text("Для системных действий нужен Shizuku",16,fg(),true));
             addButton(access,"Подключить",false,this::requestShizuku);
         }
     }
-    private Spinner automationSpinner(String[] entries,int selected){
-        Spinner spinner=new Spinner(this);
-        ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,entries);
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        spinner.setAdapter(adapter);spinner.setSelection(selected);return spinner;
+    private TextView automationLine(String label,int size,int color,boolean bold){
+        TextView t=text(label,size,color,bold);t.setSingleLine(true);t.setEllipsize(android.text.TextUtils.TruncateAt.END);return t;
+    }
+    private final class AutomationChoice extends TextView{
+        final String[] entries;int selected;
+        AutomationChoice(String[] values,int index){
+            super(MainActivity.this);entries=values;selected=index;
+            setTextSize(15);setTextColor(fg());setGravity(Gravity.CENTER_VERTICAL);
+            setPadding(dp(14),0,dp(14),0);setBackground(controlGlass(false,18));setSingleLine(true);
+            setEllipsize(android.text.TextUtils.TruncateAt.END);refresh();setFocusable(true);pressMotion(this);
+            setOnClickListener(v->chooseGlass("Выберите вариант",entries,selected,i->{selected=i;refresh();}));
+        }
+        void refresh(){setText(entries[selected]+"  ▾");}
+        int getSelectedItemPosition(){return selected;}
+    }
+    private void showAutomationDialog(android.app.Dialog dialog,LinearLayout panel){
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        ScrollView scroll=new ScrollView(this);scroll.setVerticalScrollBarEnabled(false);
+        panel.setBackground(controlGlass(false,26));pad(panel,18);scroll.addView(panel);
+        dialog.setContentView(scroll);
+        Window w=dialog.getWindow();
+        if(w!=null){w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);w.setDimAmount(.28f);
+            w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            if(Build.VERSION.SDK_INT>=31){w.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
+                WindowManager.LayoutParams lp=w.getAttributes();lp.setBlurBehindRadius(dp(18));w.setAttributes(lp);}
+        }
+        showAnimatedDialog(dialog);
+        if(w!=null){int width=Math.min(dp(420),getResources().getDisplayMetrics().widthPixels-dp(24));
+            panel.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
+            w.setLayout(width,Math.min(panel.getMeasuredHeight(),dp(Math.max(180,getResources().getConfiguration().screenHeightDp-48))));}
+    }
+    private void chooseGlass(String title,String[] entries,int selected,java.util.function.IntConsumer done){
+        android.app.Dialog dialog=new android.app.Dialog(this);LinearLayout panel=vertical();
+        panel.addView(text(title,21,fg(),true));gap(panel,8);
+        for(int i=0;i<entries.length;i++){
+            int index=i;TextView option=text(entries[i],15,i==selected?accent():fg(),i==selected);
+            option.setGravity(Gravity.CENTER_VERTICAL);option.setMinHeight(dp(48));pad(option,10);
+            if(i==selected)option.setBackground(glass(true,18));
+            else option.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(color(dark?"#20FFFFFF":"#19000000")),null,rounded(Color.WHITE,18)));
+            option.setFocusable(true);option.setOnClickListener(v->{dialog.dismiss();done.accept(index);});panel.addView(option,new LinearLayout.LayoutParams(-1,-2));
+        }
+        addButton(panel,"Отмена",false,dialog::dismiss);showAutomationDialog(dialog,panel);
+    }
+    private void chooseVpnStep(int type,AutomationRules.Step previous,java.util.function.Consumer<AutomationRules.Step> done){
+        PackageManager pm=getPackageManager();
+        java.util.TreeMap<String,String> clients=new java.util.TreeMap<>();
+        for(android.content.pm.ResolveInfo info:pm.queryIntentServices(new Intent(android.net.VpnService.SERVICE_INTERFACE),0)){
+            if(info.serviceInfo!=null){String pkg=info.serviceInfo.packageName;
+                clients.put(pkg,info.serviceInfo.applicationInfo.loadLabel(pm).toString());}
+        }
+        if(clients.isEmpty()){toast("Установленные VPN-клиенты не найдены");return;}
+        java.util.ArrayList<String> pkgs=new java.util.ArrayList<>(clients.keySet());
+        pkgs.sort((a,b)->clients.get(a).compareToIgnoreCase(clients.get(b)));
+        String[] names=new String[pkgs.size()];for(int i=0;i<names.length;i++)names[i]=clients.get(pkgs.get(i));
+        chooseGlass("VPN-клиент",names,-1,index->{
+            String pkg=pkgs.get(index);
+            if(pkg.equals("com.happproxy")){
+                chooseGlass("Способ управления",new String[]{"Встроенная команда Happ","Выбрать Activity"},-1,mode->{
+                    if(mode==0)done.accept(new AutomationRules.Step(type,""));
+                    else chooseVpnActivity(type,pkg,previous,done);
+                });
+            }else chooseVpnActivity(type,pkg,previous,done);
+        });
+    }
+    private void chooseVpnActivity(int type,String pkg,AutomationRules.Step previous,java.util.function.Consumer<AutomationRules.Step> done){
+        java.util.ArrayList<String> components=new java.util.ArrayList<>();
+        try{
+            android.content.pm.PackageInfo info=getPackageManager().getPackageInfo(pkg,PackageManager.GET_ACTIVITIES);
+            if(info.activities!=null)for(android.content.pm.ActivityInfo a:info.activities)
+                if(a.exported&&a.enabled)components.add(new android.content.ComponentName(pkg,a.name).flattenToString());
+        }catch(PackageManager.NameNotFoundException e){toast("VPN-клиент недоступен");return;}
+        java.util.Collections.sort(components);
+        if(components.isEmpty()){toast("Нет доступных Activity для управления VPN");return;}
+        String[] names=new String[components.size()];
+        for(int i=0;i<names.length;i++)names[i]=components.get(i).substring(pkg.length()+1);
+        chooseGlass(type==0?"Activity для включения":"Activity для выключения",names,-1,index->{
+            String component=components.get(index);android.app.Dialog dialog=new android.app.Dialog(this);LinearLayout panel=vertical();
+            panel.addView(text("Параметры Activity",21,fg(),true));gap(panel,8);
+            panel.addView(text("Выберите команду клиента. Обычная Activity может только открыть приложение.",13,muted(),false));
+            EditText action=new EditText(this),uri=new EditText(this);
+            for(EditText field:new EditText[]{action,uri}){field.setSingleLine(true);field.setTextColor(fg());field.setHintTextColor(muted());field.setBackground(controlGlass(false,16));pad(field,12);gap(panel,8);panel.addView(field,new LinearLayout.LayoutParams(-1,-2));}
+            action.setHint("Intent action");action.setText(Intent.ACTION_VIEW);uri.setHint("URI (необязательно)");
+            if(previous!=null&&previous.type==type){String[] old=previous.value.split("\\|",3);if(old.length==3&&old[0].equals(component)){action.setText(old[1]);uri.setText(old[2]);}}
+            addButton(panel,"Сохранить",true,()->{
+                String a=action.getText().toString().trim(),u=uri.getText().toString().trim();
+                if(!a.matches("[A-Za-z0-9_.$-]+")||!u.isEmpty()&&(!u.matches("[A-Za-z][A-Za-z0-9+.-]*:.*")||u.startsWith("file:")||u.startsWith("intent:"))||u.length()>4096){toast("Некорректная команда");return;}
+                done.accept(new AutomationRules.Step(type,component+"|"+a+"|"+u));dialog.dismiss();
+            });addButton(panel,"Отмена",false,dialog::dismiss);showAutomationDialog(dialog,panel);
+        });
     }
     private void editAutomation(AutomationRules.Rule original){
-        android.app.Dialog dialog=new android.app.Dialog(this);dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        ScrollView scroll=new ScrollView(this);LinearLayout panel=vertical();pad(panel,20);panel.setBackground(rounded(bg(),26));scroll.addView(panel);
+        android.app.Dialog dialog=new android.app.Dialog(this);LinearLayout panel=vertical();
         panel.addView(text(original==null?"Новое правило":"Изменить правило",23,fg(),true));gap(panel,12);
         EditText name=new EditText(this);name.setSingleLine(true);name.setHint("Название");name.setTextColor(fg());name.setHintTextColor(muted());
         if(original!=null)name.setText(original.name);panel.addView(name,new LinearLayout.LayoutParams(-1,-2));gap(panel,14);
         panel.addView(text("Когда",16,accent(),true));
-        Spinner trigger=automationSpinner(AutomationRules.TRIGGERS,original==null?1:original.trigger);
+        AutomationChoice trigger=new AutomationChoice(AutomationRules.TRIGGERS,original==null?1:original.trigger);
         panel.addView(trigger,new LinearLayout.LayoutParams(-1,dp(52)));gap(panel,12);
         panel.addView(text("Выполнить",16,accent(),true));gap(panel,8);
         java.util.ArrayList<AutomationRules.Step> steps=new java.util.ArrayList<>();
@@ -552,7 +655,7 @@ public final class MainActivity extends Activity {
         rebuildAutomationSteps(items,steps);
         addButton(panel,"+ Действие",false,()->chooseAutomationStep(null,s->{steps.add(s);rebuildAutomationSteps(items,steps);}));
         gap(panel,16);panel.addView(text("Только если",16,accent(),true));
-        Spinner condition=automationSpinner(AutomationRules.CONDITIONS,original==null?0:original.condition);
+        AutomationChoice condition=new AutomationChoice(AutomationRules.CONDITIONS,original==null?0:original.condition);
         panel.addView(condition,new LinearLayout.LayoutParams(-1,dp(52)));
         addButton(panel,"Сохранить",true,()->{
             if(steps.isEmpty()){toast("Добавьте хотя бы одно действие");return;}
@@ -567,8 +670,7 @@ public final class MainActivity extends Activity {
         });
         if(original!=null)addButton(panel,"Удалить правило",false,()->{AutomationRules.remove(this,original.id);dialog.dismiss();AutomationService.sync(this);render();});
         addButton(panel,"Отмена",false,dialog::dismiss);
-        dialog.setContentView(scroll);dialog.show();Window w=dialog.getWindow();
-        if(w!=null){w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));w.setLayout(Math.min(dp(420),getResources().getDisplayMetrics().widthPixels-dp(24)),-2);w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);}
+        showAutomationDialog(dialog,panel);
     }
     private void rebuildAutomationSteps(LinearLayout items,java.util.ArrayList<AutomationRules.Step> steps){
         items.removeAllViews();
@@ -584,32 +686,35 @@ public final class MainActivity extends Activity {
         }
     }
     private void chooseAutomationStep(AutomationRules.Step previous,java.util.function.Consumer<AutomationRules.Step> done){
-        new AlertDialog.Builder(this).setTitle("Выберите действие").setItems(AutomationRules.ACTIONS,(d,type)->{
+        chooseGlass("Выберите действие",AutomationRules.ACTIONS,previous==null?-1:previous.type,type->{
+            if(type<=1){chooseVpnStep(type,previous,done);return;}
             String prior=previous!=null&&previous.type==type?previous.value:"";
             if(type==6){
                 Intent launcher=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
                 java.util.List<android.content.pm.ResolveInfo> apps=getPackageManager().queryIntentActivities(launcher,0);
                 apps.sort((a,b)->a.loadLabel(getPackageManager()).toString().compareToIgnoreCase(b.loadLabel(getPackageManager()).toString()));
                 String[] labels=new String[apps.size()];for(int i=0;i<labels.length;i++)labels[i]=apps.get(i).loadLabel(getPackageManager()).toString();
-                new AlertDialog.Builder(this).setTitle("Приложение").setItems(labels,(x,index)->{
+                chooseGlass("Приложение",labels,-1,index->{
                     android.content.pm.ActivityInfo a=apps.get(index).activityInfo;
                     done.accept(new AutomationRules.Step(type,new android.content.ComponentName(a.packageName,a.name).flattenToString()));
-                }).setNegativeButton("Отмена",null).show();return;
+                });return;
             }
             if(type==4||type==5||type==7||type==8){
                 EditText value=new EditText(this);value.setSingleLine(true);value.setText(prior);
                 value.setHint(type==4||type==5?"0–100":type==7?"https://… или app://…":"Текст уведомления");
                 if(type==4||type==5)value.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-                AlertDialog input=new AlertDialog.Builder(this).setTitle(AutomationRules.ACTIONS[type]).setView(value).setNegativeButton("Отмена",null).setPositiveButton("Добавить",null).create();input.show();
-                input.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+                android.app.Dialog input=new android.app.Dialog(this);LinearLayout panel=vertical();
+                panel.addView(text(AutomationRules.ACTIONS[type],21,fg(),true));gap(panel,8);
+                value.setTextColor(fg());value.setHintTextColor(muted());value.setBackground(controlGlass(false,16));pad(value,12);panel.addView(value);
+                addButton(panel,"Добавить",true,()->{
                     String val=value.getText().toString().trim();
                     if(type==4||type==5){try{int n=Integer.parseInt(val);if(n<0||n>100)throw new NumberFormatException();}catch(NumberFormatException e){value.setError("От 0 до 100");return;}}
                     else if(val.isEmpty()||type==7&&(!val.matches("[A-Za-z][A-Za-z0-9+.-]*:.*")||val.startsWith("intent:")||val.startsWith("file:"))){value.setError("Укажите допустимое значение");return;}
                     done.accept(new AutomationRules.Step(type,val));input.dismiss();
-                });return;
+                });addButton(panel,"Отмена",false,input::dismiss);showAutomationDialog(input,panel);return;
             }
             done.accept(new AutomationRules.Step(type,""));
-        }).setNegativeButton("Отмена",null).show();
+        });
     }
     private void configureWindow(){
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
@@ -2035,6 +2140,16 @@ public final class MainActivity extends Activity {
     private void showAnimatedDialog(android.app.Dialog dialog){
         Window window=dialog.getWindow();if(window!=null)window.setWindowAnimations(R.style.ScmDialogAnimation);
         dialog.show();
+        if(dialog instanceof AlertDialog){
+            AlertDialog alert=(AlertDialog)dialog;
+            if(window!=null){window.setBackgroundDrawable(controlGlass(false,26));window.setDimAmount(.28f);}
+            for(int id:new int[]{AlertDialog.BUTTON_POSITIVE,AlertDialog.BUTTON_NEGATIVE,AlertDialog.BUTTON_NEUTRAL}){
+                Button b=alert.getButton(id);if(b!=null)b.setTextColor(accent());
+            }
+            TextView message=alert.findViewById(android.R.id.message);if(message!=null)message.setTextColor(fg());
+            int titleId=getResources().getIdentifier("alertTitle","id","android");
+            if(titleId!=0){View title=alert.findViewById(titleId);if(title instanceof TextView)((TextView)title).setTextColor(fg());}
+        }
     }
     void toast(String msg){Toast.makeText(this,msg,Toast.LENGTH_SHORT).show();}
 }

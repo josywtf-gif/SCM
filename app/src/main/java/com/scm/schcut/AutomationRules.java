@@ -7,11 +7,14 @@ import java.util.*;
 final class AutomationRules {
     static final String[] TRIGGERS={"Wi-Fi подключён","Wi-Fi отключён","Зарядка подключена","Зарядка отключена","Экран включён","Экран выключен","Заряд ниже 20%","Заряд 20% и выше"};
     static final String[] CONDITIONS={"Без ограничений","Только с Wi-Fi","Только без Wi-Fi","Только на зарядке","Только без зарядки","Только с включённым экраном","Только с выключенным экраном"};
-    static final String[] ACTIONS={"Включить Happ VPN","Отключить Happ VPN","Включить Wi-Fi","Выключить Wi-Fi","Громкость мультимедиа (%)","Яркость экрана (%)","Открыть приложение","Открыть ссылку / Intent VIEW","Показать уведомление","Включить беззвучный режим","Обычный звуковой режим"};
+    static final String[] ACTIONS={"Включить VPN","Выключить VPN","Включить Wi-Fi","Выключить Wi-Fi","Громкость мультимедиа (%)","Яркость экрана (%)","Открыть приложение","Открыть ссылку / Intent VIEW","Показать уведомление","Включить беззвучный режим","Обычный звуковой режим"};
     static final class Step {
         final int type; final String value;
         Step(int t,String v){type=t;value=v==null?"":v;}
-        String label(){return ACTIONS[type]+(value.isEmpty()?"":" • "+value);}
+        String label(){
+            if(type<=1){String pkg=value.isEmpty()?"Happ":value.split("/",2)[0];return ACTIONS[type]+" • "+pkg;}
+            return ACTIONS[type]+(value.isEmpty()?"":" • "+value);
+        }
     }
     static final class Rule {
         final String id,name; final int trigger,condition; final boolean enabled;

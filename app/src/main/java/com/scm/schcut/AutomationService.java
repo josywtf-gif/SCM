@@ -126,7 +126,17 @@ public final class AutomationService extends Service {
     }
     private void execute(AutomationRules.Step step,AutomationRules.Rule rule)throws Exception{
         if(privileged(step.type)){
-            if(step.type<=1)getPackageManager().getPackageInfo("com.happproxy",0);
+            if(step.type<=1){
+                if(step.value.isEmpty())getPackageManager().getPackageInfo("com.happproxy",0);
+                else {
+                    String[] parts=step.value.split("\\|",3);
+                    if(parts.length!=3)throw new IllegalArgumentException("Настройте VPN-клиент");
+                    ComponentName component=ComponentName.unflattenFromString(parts[0]);
+                    if(component==null)throw new IllegalArgumentException("Некорректная Activity");
+                    android.content.pm.ActivityInfo info=getPackageManager().getActivityInfo(component,0);
+                    if(!info.exported||!info.enabled)throw new IllegalArgumentException("Activity недоступна");
+                }
+            }
             send(step,rule);return;
         }
         AudioManager audio=getSystemService(AudioManager.class);

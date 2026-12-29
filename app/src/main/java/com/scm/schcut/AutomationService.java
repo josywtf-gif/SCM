@@ -21,14 +21,14 @@ public final class AutomationService extends Service {
     private final Map<String,String> seen=new HashMap<>();
     private final Set<String> pending=new HashSet<>();
     private final Map<String,Long> lastRun=new HashMap<>();
-    private Boolean wifi,power,screen,low;
-    private final Runnable evaluate=this::evaluate;
+    private volatile Boolean wifi,power,screen,low;
+    private final Runnable evaluate=()->evaluate(true);
     private final ConnectivityManager.NetworkCallback callback=new ConnectivityManager.NetworkCallback(){
         @Override public void onAvailable(Network n){schedule();}
         @Override public void onLost(Network n){schedule();}
     };
     private final BroadcastReceiver receiver=new BroadcastReceiver(){
-        @Override public void onReceive(Context c,Intent i){if(running)evaluate();}
+        @Override public void onReceive(Context c,Intent i){if(running){if(wifi==null)schedule();else evaluate(false);}}
     };
     private final Shizuku.OnBinderReceivedListener binder=()->main.post(this::retryPending);
     private final Shizuku.OnRequestPermissionResultListener permission=(r,v)->main.post(this::retryPending);
@@ -74,12 +74,12 @@ public final class AutomationService extends Service {
     }
     private boolean condition(int c){switch(c){case 1:return Boolean.TRUE.equals(wifi);case 2:return Boolean.FALSE.equals(wifi);case 3:return Boolean.TRUE.equals(power);case 4:return Boolean.FALSE.equals(power);case 5:return Boolean.TRUE.equals(screen);case 6:return Boolean.FALSE.equals(screen);default:return true;}}
     private boolean state(int trigger){switch(trigger){case 0:return Boolean.TRUE.equals(wifi);case 1:return Boolean.FALSE.equals(wifi);case 2:return Boolean.TRUE.equals(power);case 3:return Boolean.FALSE.equals(power);case 4:return Boolean.TRUE.equals(screen);case 5:return Boolean.FALSE.equals(screen);case 6:return Boolean.TRUE.equals(low);case 7:return Boolean.FALSE.equals(low);default:return false;}}
-    private void evaluate(){
+    private void evaluate(boolean confirmWifi){
         if(!running)return;
         // A battery broadcast must not prematurely confirm a pending network transition.
         boolean[] before=new boolean[8];for(int i=0;i<8;i++)before[i]=state(i);
         boolean initial=wifi==null;
-        wifi=wifiConnected();
+        if(confirmWifi)wifi=wifiConnected();
         Intent battery=registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
         if(battery!=null){power=battery.getIntExtra(BatteryManager.EXTRA_PLUGGED,0)!=0;
             int level=battery.getIntExtra(BatteryManager.EXTRA_LEVEL,-1),scale=battery.getIntExtra(BatteryManager.EXTRA_SCALE,100);
@@ -116,7 +116,8 @@ public final class AutomationService extends Service {
                 for(AutomationRules.Step step:rule.steps){
                     AutomationRules.Rule current=AutomationRules.find(this,rule.id);
                     if(!running||current==null||!current.enabled||!current.signature().equals(rule.signature()))return;
-                    execute(step);
+                    if(rule.trigger<2&&wifiConnected()!=(rule.trigger==0))return;
+                    execute(step,rule);
                     if(privileged(step.type))result="Команды отправлены";
                 }
             }catch(Exception e){result="Ошибка: "+(e.getMessage()==null?"Действие недоступно":e.getMessage());}
@@ -124,10 +125,10 @@ public final class AutomationService extends Service {
             main.post(()->{if(running&&AutomationRules.find(this,rule.id)!=null)status(rule.id,finalResult);});
         });
     }
-    private void execute(AutomationRules.Step step)throws Exception{
+    private void execute(AutomationRules.Step step,AutomationRules.Rule rule)throws Exception{
         if(privileged(step.type)){
             if(step.type<=1)getPackageManager().getPackageInfo("com.happproxy",0);
-            send(step);return;
+            send(step,rule);return;
         }
         AudioManager audio=getSystemService(AudioManager.class);
         switch(step.type){
@@ -143,7 +144,7 @@ public final class AutomationService extends Service {
             default:throw new IllegalArgumentException("Действие недоступно");
         }
     }
-    private void send(AutomationRules.Step step)throws Exception{
+    private void send(AutomationRules.Step step,AutomationRules.Rule rule)throws Exception{
         AtomicReference<IAutomationShell> shell=new AtomicReference<>();CountDownLatch latch=new CountDownLatch(1);
         Shizuku.UserServiceArgs args=new Shizuku.UserServiceArgs(new ComponentName(this,AutomationShell.class)).processNameSuffix("automation").daemon(false).version(2);
         ServiceConnection connection=new ServiceConnection(){
@@ -154,6 +155,9 @@ public final class AutomationService extends Service {
             Shizuku.bindUserService(args,connection);
             if(!latch.await(8,TimeUnit.SECONDS)||shell.get()==null)throw new IllegalStateException("Нет связи с Shizuku");
             if(!running)throw new IllegalStateException("Автоматизации остановлены");
+            if(rule.trigger<2&&wifiConnected()!=(rule.trigger==0))throw new IllegalStateException("Wi-Fi изменился");
+            AutomationRules.Rule current=AutomationRules.find(this,rule.id);
+            if(current==null||!current.enabled||!current.signature().equals(rule.signature()))throw new IllegalStateException("Правило изменилось");
             shell.get().runAction(android.os.Process.myUserHandle().hashCode(),step.type,step.value);
         }finally{try{Shizuku.unbindUserService(args,connection,true);}catch(Exception ignored){}}
     }

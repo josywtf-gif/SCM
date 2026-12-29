@@ -15,19 +15,20 @@ public final class AutomationService extends Service {
     private final Handler main=new Handler(Looper.getMainLooper());
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private ConnectivityManager networks;
-    private boolean registered,running,busy,recheck,retry;
-    private int connectedRule,disconnectedRule,lastTrigger=-1,lastAction;
+    private boolean registered,busy,recheck,retry;
+    private volatile boolean running;
+    private int connectedRule,disconnectedRule;
+    private final AutomationTransition transition=new AutomationTransition();
     private final Runnable evaluate=this::evaluate;
     private final ConnectivityManager.NetworkCallback callback=new ConnectivityManager.NetworkCallback(){
         @Override public void onAvailable(Network n){schedule();}
         @Override public void onLost(Network n){schedule();}
-        @Override public void onCapabilitiesChanged(Network n,NetworkCapabilities c){schedule();}
     };
     private final Shizuku.OnBinderReceivedListener binderReceived=()->main.post(()->{
-        if(running&&retry){lastTrigger=-1;schedule();}
+        if(running&&retry){transition.reset();schedule();}
     });
     private final Shizuku.OnRequestPermissionResultListener permission=(request,result)->main.post(()->{
-        if(running&&retry&&RateController.ready()){lastTrigger=-1;schedule();}
+        if(running&&retry&&RateController.ready()){transition.reset();schedule();}
     });
 
     static void sync(Context context){
@@ -56,7 +57,7 @@ public final class AutomationService extends Service {
         if(!running){
             running=true;
             try{
-                NetworkRequest request=new NetworkRequest.Builder().clearCapabilities()
+                NetworkRequest request=new NetworkRequest.Builder()
                     .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
                     .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build();
                 networks.registerNetworkCallback(request,callback,main);registered=true;
@@ -66,7 +67,8 @@ public final class AutomationService extends Service {
             }
             schedule();
         }else if(changed||(retry&&RateController.ready())){
-            lastTrigger=-1;schedule();
+            if(retry&&RateController.ready())transition.reset();
+            schedule();
         }
         return START_STICKY;
     }
@@ -97,16 +99,15 @@ public final class AutomationService extends Service {
         if(busy){recheck=true;return;}
         int trigger=wifiConnected()?AutomationRules.WIFI_CONNECTED:AutomationRules.WIFI_DISCONNECTED;
         int action=AutomationRules.get(this,trigger);
-        if(trigger==lastTrigger&&action==lastAction)return;
-        lastTrigger=trigger;lastAction=action;retry=false;
-        if(action<=0)return;
+        if(!transition.observe(trigger,action))return;
+        retry=false;
         if(!RateController.ready()){retry=true;status(trigger,"Подключите Shizuku");return;}
         try{getPackageManager().getPackageInfo("com.happproxy",0);}
         catch(android.content.pm.PackageManager.NameNotFoundException e){status(trigger,"Happ не установлен");return;}
         busy=true;status(trigger,"Выполняется…");
         worker.execute(()->{
             String result;
-            try{result=send(action==AutomationRules.CONNECT);}
+            try{result=send(trigger,action);}
             catch(Exception e){result="Ошибка: "+(e.getMessage()==null?"Happ / Shizuku":e.getMessage());}
             final String message=result;
             main.post(()->{
@@ -117,7 +118,7 @@ public final class AutomationService extends Service {
             });
         });
     }
-    private String send(boolean enable)throws Exception{
+    private String send(int trigger,int action)throws Exception{
         AtomicReference<IAutomationShell> shell=new AtomicReference<>();
         CountDownLatch latch=new CountDownLatch(1);
         Shizuku.UserServiceArgs args=new Shizuku.UserServiceArgs(new ComponentName(this,AutomationShell.class))
@@ -129,7 +130,9 @@ public final class AutomationService extends Service {
         try{
             Shizuku.bindUserService(args,connection);
             if(!latch.await(8,TimeUnit.SECONDS)||shell.get()==null)throw new IllegalStateException("Нет связи с Shizuku");
-            return shell.get().setHapp(android.os.Process.myUserHandle().hashCode(),enable);
+            int current=wifiConnected()?AutomationRules.WIFI_CONNECTED:AutomationRules.WIFI_DISCONNECTED;
+            if(!running||current!=trigger||AutomationRules.get(this,trigger)!=action)return "Условие изменилось";
+            return shell.get().setHapp(android.os.Process.myUserHandle().hashCode(),action==AutomationRules.CONNECT);
         }finally{try{Shizuku.unbindUserService(args,connection,true);}catch(Exception ignored){}}
     }
     private void status(int trigger,String value){

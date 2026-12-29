@@ -205,3 +205,5 @@ jobs:
 # Release: preserve battery cycles across service recovery and confirm power transitions
 
 # Release: animated side drawer and configurable event-driven automations
+
+# Release: compact frosted side drawer, bottom settings and interactive full-width swipes

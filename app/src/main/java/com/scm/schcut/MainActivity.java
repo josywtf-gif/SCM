@@ -39,7 +39,7 @@ public final class MainActivity extends Activity {
     private boolean dark, updateBusy, promptInFlight, shizukuAsked, installAsked, permissionDialog, externalPermission, resumed, tileChanging;
     private boolean monitorChanging, monitorSyncing, monitorPermissionPending, monitorPermissionOnly;
     private boolean protectionDndPending;
-    private static final int PAGE_SHORTCUTS=0, PAGE_SETTINGS=1, PAGE_APPS=2, PAGE_STATS=3;
+    private static final int PAGE_SHORTCUTS=0, PAGE_SETTINGS=1, PAGE_APPS=2, PAGE_STATS=3, PAGE_AUTOMATIONS=4;
     private int page=PAGE_SHORTCUTS, settingsReturnPage=PAGE_SHORTCUTS, percent=-1, renderedPage=-1;
     private UpdatePhase displayedUpdatePhase;
     private android.app.Dialog aboutDialog;
@@ -54,7 +54,11 @@ public final class MainActivity extends Activity {
     private UpdatePhase updatePhase=UpdatePhase.IDLE;
     private Updater.Release release;
     private File downloaded;
-    private LinearLayout root, header, body;
+    private LinearLayout root, header, body, navigationPanel;
+    private FrameLayout navigationHost;
+    private View navigationScrim;
+    private boolean navigationOpen,navigationAnimating;
+    private int navigationWidth;
     private WaveBackground waves;
     private int insetLeft,insetTop,insetRight,insetBottom,keyboardBottom;
     private AppsListView appsList;
@@ -72,7 +76,9 @@ public final class MainActivity extends Activity {
     private final android.content.BroadcastReceiver protectionState=new android.content.BroadcastReceiver(){
         @Override public void onReceive(android.content.Context context,Intent intent){
             if(!resumed||isDestroyed())return;
-            if(BatteryMonitorService.STATE_CHANGED.equals(intent.getAction())){
+            if(AutomationService.STATE_CHANGED.equals(intent.getAction())){
+                if(page==PAGE_AUTOMATIONS)render();
+            }else if(BatteryMonitorService.STATE_CHANGED.equals(intent.getAction())){
                 if(page==PAGE_STATS)requestBatteryPageUpdate();
             }else if(page==PAGE_SHORTCUTS)render();
         }
@@ -109,13 +115,14 @@ public final class MainActivity extends Activity {
         configureWindow();
         android.content.IntentFilter protectionFilter=new android.content.IntentFilter(ProtectionService.STATE_CHANGED);
         protectionFilter.addAction(BatteryMonitorService.STATE_CHANGED);
+        protectionFilter.addAction(AutomationService.STATE_CHANGED);
         if(Build.VERSION.SDK_INT>=33)registerReceiver(protectionState,protectionFilter,android.content.Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(protectionState,protectionFilter);
         if(b!=null){
             int savedPage=b.getInt("page",PAGE_SHORTCUTS);
-            page=savedPage==PAGE_APPS||savedPage==PAGE_SETTINGS||savedPage==PAGE_STATS?savedPage:PAGE_SHORTCUTS;
+            page=savedPage==PAGE_APPS||savedPage==PAGE_SETTINGS||savedPage==PAGE_STATS||savedPage==PAGE_AUTOMATIONS?savedPage:PAGE_SHORTCUTS;
             int previous=b.getInt("settingsReturnPage",PAGE_SHORTCUTS);
-            settingsReturnPage=previous==PAGE_APPS||previous==PAGE_STATS?previous:PAGE_SHORTCUTS;
+            settingsReturnPage=previous==PAGE_APPS||previous==PAGE_STATS||previous==PAGE_AUTOMATIONS?previous:PAGE_SHORTCUTS;
             appsQuery=b.getString("appsQuery","");
             appsPosition=Math.max(0,b.getInt("appsPosition",0));
             appsOffset=b.getInt("appsOffset",0);
@@ -124,6 +131,7 @@ public final class MainActivity extends Activity {
             protectionDndPending=b.getBoolean("protectionDndPending",false);
         }
         if(getIntent().getBooleanExtra("monitor_permission",false)){monitorPermissionOnly=true;getIntent().removeExtra("monitor_permission");}
+        if(getIntent().getBooleanExtra("open_automations",false)){page=PAGE_AUTOMATIONS;getIntent().removeExtra("open_automations");}
         render();
         Shizuku.addRequestPermissionResultListener(permissionListener);
         Shizuku.addBinderDeadListener(binderDead);
@@ -133,6 +141,7 @@ public final class MainActivity extends Activity {
         super.onResume();
         resumed=true;
         BatteryMonitorService.resumeIfEnabled(this);
+        AutomationService.sync(this);
         if(waves!=null) waves.setRunning(true);
         externalPermission=false;
         if(protectionDndPending){
@@ -158,14 +167,16 @@ public final class MainActivity extends Activity {
         super.onStop();
     }
     @Override public void onBackPressed() {
+        if(navigationOpen||navigationAnimating){closeNavigation(null);return;}
         if(aboutDialog!=null&&aboutDialog.isShowing())aboutDialog.dismiss();
         else if(page==PAGE_SETTINGS) navigate(settingsReturnPage);
-        else if(page==PAGE_APPS||page==PAGE_STATS) navigate(PAGE_SHORTCUTS);
+        else if(page==PAGE_APPS||page==PAGE_STATS||page==PAGE_AUTOMATIONS) navigate(PAGE_SHORTCUTS);
         else super.onBackPressed();
     }
     @Override protected void onSaveInstanceState(Bundle out) { rememberAppsPosition();out.putString("appsQuery",appsQuery);out.putInt("appsPosition",appsPosition);out.putInt("appsOffset",appsOffset);out.putInt("page",page);out.putInt("settingsReturnPage",settingsReturnPage);out.putBoolean("monitorPending",monitorPermissionPending);out.putBoolean("monitorPermissionOnly",monitorPermissionOnly);out.putBoolean("protectionDndPending",protectionDndPending);super.onSaveInstanceState(out); }
     @Override protected void onNewIntent(Intent intent){
         super.onNewIntent(intent);setIntent(intent);
+        if(intent.getBooleanExtra("open_automations",false)){intent.removeExtra("open_automations");navigate(PAGE_AUTOMATIONS);}
         if(intent.getBooleanExtra("monitor_permission",false)){
             intent.removeExtra("monitor_permission");monitorPermissionOnly=true;
             if(resumed)root.post(this::maybePromptPermissions);
@@ -270,22 +281,197 @@ public final class MainActivity extends Activity {
     }
     private void heading(LinearLayout parent,String title,String subtitle){
         LinearLayout row=horizontal();
-        TextView label=text(title,31,fg(),true);
+        TextView menu=text("☰",25,fg(),false);
+        menu.setGravity(Gravity.CENTER);menu.setBackground(controlGlass(false,24));
+        menu.setContentDescription("Меню");menu.setFocusable(true);pressMotion(menu);
+        menu.setOnClickListener(v->showNavigation());
+        LinearLayout.LayoutParams mp=new LinearLayout.LayoutParams(dp(48),dp(48));
+        mp.setMargins(0,0,dp(12),0);row.addView(menu,mp);
+        TextView label=text(title,28,fg(),true);
+        label.setSingleLine(true);label.setAutoSizeTextTypeUniformWithConfiguration(12,28,1,android.util.TypedValue.COMPLEX_UNIT_SP);
         row.addView(label,new LinearLayout.LayoutParams(0,-2,1));
-        if(page!=PAGE_SETTINGS){
-            TextView shortcut=text("⚙",25,fg(),false);
-            shortcut.setGravity(Gravity.CENTER);
-            shortcut.setBackground(controlGlass(false,24));
-            shortcut.setContentDescription("Настройки");
-            shortcut.setFocusable(true);pressMotion(shortcut);
-            shortcut.setOnClickListener(v->navigate(PAGE_SETTINGS));
-            LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(dp(48),dp(48));
-            sp.setMargins(dp(10),0,0,0);
-            row.addView(shortcut,sp);
-        }
         header.addView(row,new LinearLayout.LayoutParams(-1,-2));gap(header,5);
         if(!subtitle.isEmpty())header.addView(text(subtitle,15,muted(),false));
         gap(header,page==PAGE_APPS?12:22);
+    }
+    private void showNavigation(){
+        if(navigationHost==null||navigationOpen||navigationAnimating)return;
+        View focused=getCurrentFocus();
+        if(focused instanceof EditText){
+            android.view.inputmethod.InputMethodManager ime=getSystemService(android.view.inputmethod.InputMethodManager.class);
+            if(ime!=null)ime.hideSoftInputFromWindow(focused.getWindowToken(),0);focused.clearFocus();
+        }
+        navigationOpen=true;navigationAnimating=true;
+        navigationPanel.setVisibility(View.VISIBLE);navigationScrim.setVisibility(View.VISIBLE);
+        navigationScrim.setClickable(true);
+        root.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        navigationPanel.setTranslationX(-navigationWidth);
+        navigationPanel.animate().translationX(0).setDuration(320).setInterpolator(new DecelerateInterpolator(1.7f)).start();
+        navigationScrim.setAlpha(0f);navigationScrim.animate().alpha(.16f).setDuration(320).start();
+        root.animate().translationX(navigationWidth).setDuration(320).setInterpolator(new DecelerateInterpolator(1.7f))
+            .withEndAction(()->{navigationAnimating=false;}).start();
+    }
+    private void closeNavigation(Runnable after){
+        if(!navigationOpen&&!navigationAnimating){if(after!=null)after.run();return;}
+        navigationOpen=false;navigationAnimating=true;
+        root.animate().cancel();navigationPanel.animate().cancel();navigationScrim.animate().cancel();
+        navigationPanel.animate().translationX(-navigationWidth).setDuration(280).setInterpolator(new DecelerateInterpolator(1.7f)).start();
+        navigationScrim.animate().alpha(0f).setDuration(280).start();
+        root.animate().translationX(0).setDuration(280).setInterpolator(new DecelerateInterpolator(1.7f)).withEndAction(()->{
+            navigationAnimating=false;navigationPanel.setVisibility(View.GONE);navigationScrim.setVisibility(View.GONE);
+            root.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+            if(after!=null)after.run();
+        }).start();
+    }
+    private void attachNavigation(){
+        navigationOpen=false;navigationAnimating=false;
+        navigationHost=new FrameLayout(this);navigationHost.setBackgroundColor(bg());navigationHost.setClipChildren(true);
+        navigationWidth=Math.min(dp(280),Math.max(dp(180),getResources().getDisplayMetrics().widthPixels-dp(64)));
+        navigationPanel=vertical();navigationPanel.setBackgroundColor(bg());
+        navigationPanel.setPadding(dp(16)+insetLeft,dp(22)+insetTop,dp(14),dp(16)+insetBottom);
+        ScrollView navScroll=new ScrollView(this);navScroll.setFillViewport(true);
+        LinearLayout items=vertical();navScroll.addView(items);
+        navigationPanel.addView(navScroll,new LinearLayout.LayoutParams(-1,-1));
+        items.addView(text("SCM",30,fg(),true));gap(items,24);
+        String[] names={"Ярлыки","Батарея","Приложения","Автоматизации","Настройки"};
+        int[] pages={PAGE_SHORTCUTS,PAGE_STATS,PAGE_APPS,PAGE_AUTOMATIONS,PAGE_SETTINGS};
+        for(int i=0;i<pages.length;i++){
+            int next=pages[i];
+            TextView item=button(names[i],page==next,()->{if(!navigationAnimating)closeNavigation(()->navigate(next));});
+            item.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
+            item.setSingleLine(true);item.setAutoSizeTextTypeUniformWithConfiguration(11,15,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+            items.addView(item,new LinearLayout.LayoutParams(-1,-2));gap(items,10);
+        }
+        navigationHost.addView(navigationPanel,new FrameLayout.LayoutParams(navigationWidth,-1,Gravity.LEFT));
+        navigationPanel.setVisibility(View.GONE);navigationPanel.setTranslationX(-navigationWidth);
+        navigationHost.addView(root,new FrameLayout.LayoutParams(-1,-1));
+        navigationScrim=new View(this);navigationScrim.setBackgroundColor(Color.BLACK);
+        FrameLayout.LayoutParams scrimParams=new FrameLayout.LayoutParams(-1,-1);scrimParams.leftMargin=navigationWidth;
+        navigationHost.addView(navigationScrim,scrimParams);
+        navigationScrim.setVisibility(View.GONE);navigationScrim.setOnClickListener(v->closeNavigation(null));
+        navigationHost.setOnApplyWindowInsetsListener((v,insets)->{
+            applyDrawerInsets(insets);return insets;
+        });
+        setContentView(navigationHost);
+    }
+    private void applyDrawerInsets(WindowInsets insets){
+        if(navigationPanel==null)return;
+        int left,top,bottom;
+        if(Build.VERSION.SDK_INT>=30){
+            android.graphics.Insets safe=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
+            left=safe.left;top=safe.top;bottom=safe.bottom;
+        }else{left=insets.getSystemWindowInsetLeft();top=insets.getSystemWindowInsetTop();bottom=insets.getSystemWindowInsetBottom();}
+        navigationPanel.setPadding(dp(16)+left,dp(22)+top,dp(14),dp(16)+bottom);
+    }
+    private void automationPage(){
+        heading(body,"Автоматизации","");
+        addButton(body,"+ Добавить действие",true,()->editAutomation(null));gap(body,16);
+        java.util.List<AutomationRules.Rule> rules=AutomationRules.load(this);
+        for(AutomationRules.Rule rule:rules){
+            LinearLayout c=card(body),row=horizontal(),labels=vertical();
+            labels.addView(text(rule.name.isEmpty()?AutomationRules.TRIGGERS[rule.trigger]:rule.name,18,fg(),true));
+            gap(labels,5);labels.addView(text("При: "+AutomationRules.TRIGGERS[rule.trigger],14,muted(),false));
+            for(AutomationRules.Step step:rule.steps){gap(labels,3);labels.addView(text("› "+step.label(),14,fg(),false));}
+            if(rule.condition!=0){gap(labels,4);labels.addView(text(AutomationRules.CONDITIONS[rule.condition],13,muted(),false));}
+            String status=AutomationRules.status(this,rule.id);
+            if(rule.enabled&&!status.isEmpty()){gap(labels,5);labels.addView(text(status,12,muted(),false));}
+            row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+            Switch enabled=new Switch(this);enabled.setChecked(rule.enabled);
+            enabled.setContentDescription("Включить "+rule.name);enabled.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
+            enabled.setTrackTintList(ColorStateList.valueOf(rule.enabled?accent():muted()));
+            enabled.setOnCheckedChangeListener((v,on)->{AutomationRules.put(this,rule.enabled(on));AutomationService.sync(this);render();});
+            row.addView(enabled);c.addView(row);c.setClickable(true);c.setFocusable(true);pressMotion(c);
+            c.setOnClickListener(v->editAutomation(rule));
+        }
+        if(rules.isEmpty()){
+            LinearLayout empty=card(body);empty.addView(text("Нет автоматизаций",19,fg(),true));
+            addButton(empty,"VPN при отключении Wi-Fi",false,()->{AutomationRules.template(this);AutomationService.sync(this);render();});
+        }
+        if(AutomationRules.active(this)&&!RateController.ready()){
+            LinearLayout access=card(body);access.addView(text("Для системных действий нужен Shizuku",16,fg(),true));
+            addButton(access,"Подключить",false,this::requestShizuku);
+        }
+    }
+    private Spinner automationSpinner(String[] entries,int selected){
+        Spinner spinner=new Spinner(this);
+        ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,entries);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spinner.setAdapter(adapter);spinner.setSelection(selected);return spinner;
+    }
+    private void editAutomation(AutomationRules.Rule original){
+        android.app.Dialog dialog=new android.app.Dialog(this);dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        ScrollView scroll=new ScrollView(this);LinearLayout panel=vertical();pad(panel,20);panel.setBackground(rounded(bg(),26));scroll.addView(panel);
+        panel.addView(text(original==null?"Новое правило":"Изменить правило",23,fg(),true));gap(panel,12);
+        EditText name=new EditText(this);name.setSingleLine(true);name.setHint("Название");name.setTextColor(fg());name.setHintTextColor(muted());
+        if(original!=null)name.setText(original.name);panel.addView(name,new LinearLayout.LayoutParams(-1,-2));gap(panel,14);
+        panel.addView(text("Когда",16,accent(),true));
+        Spinner trigger=automationSpinner(AutomationRules.TRIGGERS,original==null?1:original.trigger);
+        panel.addView(trigger,new LinearLayout.LayoutParams(-1,dp(52)));gap(panel,12);
+        panel.addView(text("Выполнить",16,accent(),true));gap(panel,8);
+        java.util.ArrayList<AutomationRules.Step> steps=new java.util.ArrayList<>();
+        if(original!=null)steps.addAll(original.steps);
+        LinearLayout items=vertical();panel.addView(items);
+        rebuildAutomationSteps(items,steps);
+        addButton(panel,"+ Действие",false,()->chooseAutomationStep(null,s->{steps.add(s);rebuildAutomationSteps(items,steps);}));
+        gap(panel,16);panel.addView(text("Только если",16,accent(),true));
+        Spinner condition=automationSpinner(AutomationRules.CONDITIONS,original==null?0:original.condition);
+        panel.addView(condition,new LinearLayout.LayoutParams(-1,dp(52)));
+        addButton(panel,"Сохранить",true,()->{
+            if(steps.isEmpty()){toast("Добавьте хотя бы одно действие");return;}
+            int event=trigger.getSelectedItemPosition();
+            for(AutomationRules.Step s:steps)if((event==0&&s.type==3)||(event==1&&s.type==2)){
+                toast("Это действие может создать цикл Wi-Fi. Выберите другое событие.");return;
+            }
+            String title=name.getText().toString().trim();if(title.isEmpty())title=AutomationRules.TRIGGERS[event];
+            AutomationRules.put(this,new AutomationRules.Rule(original==null?java.util.UUID.randomUUID().toString():original.id,title,event,
+                condition.getSelectedItemPosition(),original==null||original.enabled,steps));
+            dialog.dismiss();AutomationService.sync(this);render();
+        });
+        if(original!=null)addButton(panel,"Удалить правило",false,()->{AutomationRules.remove(this,original.id);dialog.dismiss();AutomationService.sync(this);render();});
+        addButton(panel,"Отмена",false,dialog::dismiss);
+        dialog.setContentView(scroll);dialog.show();Window w=dialog.getWindow();
+        if(w!=null){w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));w.setLayout(Math.min(dp(420),getResources().getDisplayMetrics().widthPixels-dp(24)),-2);w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);}
+    }
+    private void rebuildAutomationSteps(LinearLayout items,java.util.ArrayList<AutomationRules.Step> steps){
+        items.removeAllViews();
+        for(int i=0;i<steps.size();i++){
+            int index=i;LinearLayout row=horizontal();row.setBackground(glass(false,18));pad(row,8);
+            TextView label=text((i+1)+". "+steps.get(i).label(),14,fg(),false);
+            row.addView(label,new LinearLayout.LayoutParams(0,-2,1));
+            label.setOnClickListener(v->chooseAutomationStep(steps.get(index),s->{steps.set(index,s);rebuildAutomationSteps(items,steps);}));
+            if(i>0){TextView up=text("↑",20,fg(),true);up.setGravity(Gravity.CENTER);up.setContentDescription("Переместить выше");row.addView(up,new LinearLayout.LayoutParams(dp(40),dp(42)));up.setOnClickListener(v->{java.util.Collections.swap(steps,index,index-1);rebuildAutomationSteps(items,steps);});}
+            TextView remove=text("×",24,fg(),true);remove.setGravity(Gravity.CENTER);remove.setContentDescription("Удалить действие");
+            row.addView(remove,new LinearLayout.LayoutParams(dp(42),dp(42)));remove.setOnClickListener(v->{steps.remove(index);rebuildAutomationSteps(items,steps);});
+            items.addView(row,new LinearLayout.LayoutParams(-1,-2));gap(items,6);
+        }
+    }
+    private void chooseAutomationStep(AutomationRules.Step previous,java.util.function.Consumer<AutomationRules.Step> done){
+        new AlertDialog.Builder(this).setTitle("Выберите действие").setItems(AutomationRules.ACTIONS,(d,type)->{
+            String prior=previous!=null&&previous.type==type?previous.value:"";
+            if(type==6){
+                Intent launcher=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+                java.util.List<android.content.pm.ResolveInfo> apps=getPackageManager().queryIntentActivities(launcher,0);
+                apps.sort((a,b)->a.loadLabel(getPackageManager()).toString().compareToIgnoreCase(b.loadLabel(getPackageManager()).toString()));
+                String[] labels=new String[apps.size()];for(int i=0;i<labels.length;i++)labels[i]=apps.get(i).loadLabel(getPackageManager()).toString();
+                new AlertDialog.Builder(this).setTitle("Приложение").setItems(labels,(x,index)->{
+                    android.content.pm.ActivityInfo a=apps.get(index).activityInfo;
+                    done.accept(new AutomationRules.Step(type,new android.content.ComponentName(a.packageName,a.name).flattenToString()));
+                }).setNegativeButton("Отмена",null).show();return;
+            }
+            if(type==4||type==5||type==7||type==8){
+                EditText value=new EditText(this);value.setSingleLine(true);value.setText(prior);
+                value.setHint(type==4||type==5?"0–100":type==7?"https://… или app://…":"Текст уведомления");
+                if(type==4||type==5)value.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+                AlertDialog input=new AlertDialog.Builder(this).setTitle(AutomationRules.ACTIONS[type]).setView(value).setNegativeButton("Отмена",null).setPositiveButton("Добавить",null).create();input.show();
+                input.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+                    String val=value.getText().toString().trim();
+                    if(type==4||type==5){try{int n=Integer.parseInt(val);if(n<0||n>100)throw new NumberFormatException();}catch(NumberFormatException e){value.setError("От 0 до 100");return;}}
+                    else if(val.isEmpty()||type==7&&(!val.matches("[A-Za-z][A-Za-z0-9+.-]*:.*")||val.startsWith("intent:")||val.startsWith("file:"))){value.setError("Укажите допустимое значение");return;}
+                    done.accept(new AutomationRules.Step(type,val));input.dismiss();
+                });return;
+            }
+            done.accept(new AutomationRules.Step(type,""));
+        }).setNegativeButton("Отмена",null).show();
     }
     private void configureWindow(){
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
@@ -321,7 +507,7 @@ public final class MainActivity extends Activity {
     }
     private void applyOverlayPadding(LinearLayout title,LinearLayout footer){
         title.setPadding(dp(20)+insetLeft,dp(23)+insetTop,dp(20)+insetRight,0);
-        footer.setPadding(dp(20)+insetLeft,dp(14),dp(20)+insetRight,dp(12)+Math.max(insetBottom,keyboardBottom));
+        footer.setPadding(0,0,0,Math.max(insetBottom,keyboardBottom));
     }
     private void render(){
         if(isFinishing()||isDestroyed()) return;
@@ -330,7 +516,9 @@ public final class MainActivity extends Activity {
         if(batteryPageScroll!=null)batteryPageScroll.removeCallbacks(batteryPageRefresh);
         appsList=null;batteryPageItems=null;batteryPageStatus=null;batteryPageSwitch=null;batteryPageScroll=null;
         renderedPage=page;
-        if(root!=null) root.setBackground(null);
+        if(root!=null){root.animate().cancel();root.setBackground(null);}
+        if(navigationPanel!=null)navigationPanel.animate().cancel();
+        if(navigationScrim!=null)navigationScrim.animate().cancel();
         root=vertical();if(waves==null) waves=new WaveBackground(dark,getResources().getDisplayMetrics().density);
         root.setBackground(waves);waves.setRunning(resumed);
         getWindow().setStatusBarColor(Color.TRANSPARENT);getWindow().setNavigationBarColor(Color.TRANSPARENT);
@@ -344,7 +532,7 @@ public final class MainActivity extends Activity {
         header.setBackground(overlayShade(true));
         final LinearLayout overlayHeader=header;
         final LinearLayout overlayFooter=vertical();
-        overlayFooter.setBackground(overlayShade(false));
+        overlayFooter.setBackground(null);
         overlayFooter.setClipChildren(false);
         overlayFooter.setClipToPadding(false);
         applyOverlayPadding(overlayHeader,overlayFooter);
@@ -399,32 +587,20 @@ public final class MainActivity extends Activity {
         stage.addView(overlayHeader,new FrameLayout.LayoutParams(-1,-2,Gravity.TOP));
         stage.addView(overlayFooter,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
         root.addView(stage,new LinearLayout.LayoutParams(-1,0,1));
-        if(page==PAGE_SETTINGS){settings();settingsFooter(overlayFooter);}
-        else {
-            if(page==PAGE_SHORTCUTS)home();else if(page==PAGE_STATS)batteryPage();else if(page==PAGE_APPS)applications();
-            LinearLayout nav=horizontal();
-            String[] names={"Ярлыки","Батарея","Приложения"};
-            int[] pages={PAGE_SHORTCUTS,PAGE_STATS,PAGE_APPS};
-            for(int i=0;i<pages.length;i++){
-                final int next=pages[i];boolean selected=page==next;
-                TextView b=text(names[i],13,selected?selectedText():muted(),true);b.setGravity(Gravity.CENTER);b.setSingleLine(true);b.setAutoSizeTextTypeUniformWithConfiguration(10,13,1,android.util.TypedValue.COMPLEX_UNIT_SP);
-                b.setBackground(controlGlass(selected,25));b.setSelected(selected);
-                b.setMinHeight(dp(49));b.setFocusable(true);pressMotion(b);b.setOnClickListener(v->navigate(next));
-                if(i>0)nav.addView(new View(this),new LinearLayout.LayoutParams(dp(6),1));
-                nav.addView(b,new LinearLayout.LayoutParams(0,-2,1));
-            }
-            nav.setBackground(null);
-            overlayFooter.addView(nav,new LinearLayout.LayoutParams(-1,-2));
-        }
-        setContentView(root);
+        if(page==PAGE_SETTINGS){settings();settingsFooter(body);}
+        else if(page==PAGE_SHORTCUTS)home();
+        else if(page==PAGE_STATS)batteryPage();
+        else if(page==PAGE_APPS)applications();
+        else if(page==PAGE_AUTOMATIONS)automationPage();
+        attachNavigation();
         if(page==PAGE_APPS)root.requestFocus();
-        if(pageChanged){enterMotion(scroll,8,220);enterMotion(header,4,190);}
+        if(pageChanged){enterMotion(scroll,6,300);enterMotion(header,3,260);}
         if(pageChanged&&page==PAGE_APPS)refreshApps();
         final LinearLayout attachedRoot=root;
         attachedRoot.post(()->{
             if(isDestroyed()||isFinishing()||root!=attachedRoot||!attachedRoot.isAttachedToWindow())return;
             WindowInsets initial=attachedRoot.getRootWindowInsets();
-            if(initial!=null)applySafeInsets(initial,overlayHeader,overlayFooter);
+            if(initial!=null){applySafeInsets(initial,overlayHeader,overlayFooter);applyDrawerInsets(initial);}
             if(Build.VERSION.SDK_INT>=30){
                 WindowInsetsController controller=attachedRoot.getWindowInsetsController();
                 if(controller!=null){

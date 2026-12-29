@@ -89,8 +89,7 @@ public final class AutomationService extends Service {
         for(AutomationRules.Rule rule:AutomationRules.load(this)){
             if(!rule.enabled)continue;active.add(rule.id);
             String signature=rule.signature();boolean fresh=!signature.equals(seen.put(rule.id,signature));
-            boolean edge=!initial&&!before[rule.trigger]&&state(rule.trigger);
-            if((edge||fresh&&rule.trigger<2&&state(rule.trigger))&&condition(rule.condition))run(rule);
+            if(AutomationTransition.shouldRun(initial,fresh,rule.trigger,before[rule.trigger],state(rule.trigger),condition(rule.condition)))run(rule);
             if(!state(rule.trigger))pending.remove(rule.id);
         }
         seen.keySet().retainAll(active);pending.retainAll(active);lastRun.keySet().retainAll(active);

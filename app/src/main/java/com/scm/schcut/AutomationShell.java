@@ -15,7 +15,10 @@ public final class AutomationShell extends IAutomationShell.Stub {
             try {
                 if(!p.waitFor(5,TimeUnit.SECONDS))throw new IllegalStateException("Happ не ответил");
                 try(InputStream in=p.getInputStream()){
-                    String output=new String(in.readAllBytes(),StandardCharsets.UTF_8);
+                    java.io.ByteArrayOutputStream data=new java.io.ByteArrayOutputStream();
+                    byte[] buffer=new byte[1024];int count;
+                    while((count=in.read(buffer))!=-1)data.write(buffer,0,count);
+                    String output=new String(data.toByteArray(),StandardCharsets.UTF_8);
                     if(p.exitValue()!=0||output.contains("Error")||output.contains("Exception")||output.contains("Permission Denial"))
                         throw new IllegalStateException("Happ не принял команду");
                     return "Команда отправлена";

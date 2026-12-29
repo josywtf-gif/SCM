@@ -56,8 +56,11 @@ public final class MainActivity extends Activity {
     private File downloaded;
     private LinearLayout root, header, body, navigationPanel;
     private FrameLayout navigationHost;
-    private View navigationScrim;
-    private boolean navigationOpen,navigationAnimating;
+    private View navigationScrim, navigationBackdrop;
+    private android.animation.ValueAnimator navigationAnimator;
+    private boolean navigationOpen,navigationAnimating,drawerTracking,drawerDragging;
+    private float navigationProgress,drawerDownX,drawerDownY,drawerOrigin;
+    private android.view.VelocityTracker drawerVelocity;
     private int navigationWidth;
     private WaveBackground waves;
     private int insetLeft,insetTop,insetRight,insetBottom,keyboardBottom;
@@ -167,7 +170,7 @@ public final class MainActivity extends Activity {
         super.onStop();
     }
     @Override public void onBackPressed() {
-        if(navigationOpen||navigationAnimating){closeNavigation(null);return;}
+        if(navigationOpen||navigationAnimating||drawerDragging){resetDrawerGesture();closeNavigation(null);return;}
         if(aboutDialog!=null&&aboutDialog.isShowing())aboutDialog.dismiss();
         else if(page==PAGE_SETTINGS) navigate(settingsReturnPage);
         else if(page==PAGE_APPS||page==PAGE_STATS||page==PAGE_AUTOMATIONS) navigate(PAGE_SHORTCUTS);
@@ -183,6 +186,8 @@ public final class MainActivity extends Activity {
         }
     }
     @Override protected void onDestroy() {
+        cancelNavigationAnimation();resetDrawerGesture();
+        if(waves!=null)waves.setRunning(false);
         unregisterReceiver(protectionState);
         if(aboutDialog!=null)aboutDialog.dismiss();
         Shizuku.removeRequestPermissionResultListener(permissionListener);
@@ -294,61 +299,194 @@ public final class MainActivity extends Activity {
         if(!subtitle.isEmpty())header.addView(text(subtitle,15,muted(),false));
         gap(header,page==PAGE_APPS?12:22);
     }
-    private void showNavigation(){
-        if(navigationHost==null||navigationOpen||navigationAnimating)return;
+    private void hideNavigationKeyboard(){
         View focused=getCurrentFocus();
         if(focused instanceof EditText){
             android.view.inputmethod.InputMethodManager ime=getSystemService(android.view.inputmethod.InputMethodManager.class);
-            if(ime!=null)ime.hideSoftInputFromWindow(focused.getWindowToken(),0);focused.clearFocus();
+            if(ime!=null)ime.hideSoftInputFromWindow(focused.getWindowToken(),0);
+            focused.clearFocus();
         }
-        navigationOpen=true;navigationAnimating=true;
+    }
+    private void cancelNavigationAnimation(){
+        if(navigationAnimator!=null){
+            navigationAnimator.removeAllListeners();navigationAnimator.removeAllUpdateListeners();
+            navigationAnimator.cancel();navigationAnimator=null;
+        }
+        navigationAnimating=false;
+    }
+    private void prepareNavigation(){
+        hideNavigationKeyboard();
         navigationPanel.setVisibility(View.VISIBLE);navigationScrim.setVisibility(View.VISIBLE);
-        navigationScrim.setClickable(true);
         root.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        navigationPanel.setTranslationX(-navigationWidth);
-        navigationPanel.animate().translationX(0).setDuration(320).setInterpolator(new DecelerateInterpolator(1.7f)).start();
-        navigationScrim.setAlpha(0f);navigationScrim.animate().alpha(.16f).setDuration(320).start();
-        root.animate().translationX(navigationWidth).setDuration(320).setInterpolator(new DecelerateInterpolator(1.7f))
-            .withEndAction(()->{navigationAnimating=false;}).start();
+        // Only soften the shared decorative backdrop, never the interactive content.
+        if(Build.VERSION.SDK_INT>=31)
+            navigationBackdrop.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(dp(5),dp(5),android.graphics.Shader.TileMode.CLAMP));
+    }
+    private void setNavigationProgress(float value){
+        navigationProgress=Math.max(0f,Math.min(1f,value));
+        float shift=navigationWidth*navigationProgress;
+        root.setTranslationX(shift);
+        navigationPanel.setTranslationX(shift-navigationWidth-dp(24)*(1f-navigationProgress));
+        navigationScrim.setTranslationX(shift);
+        navigationScrim.setAlpha(.13f*navigationProgress);
+        navigationPanel.setAlpha(Math.min(1f,navigationProgress*5f));
+    }
+    private void settleNavigation(boolean open,Runnable after){
+        cancelNavigationAnimation();
+        navigationOpen=open;navigationAnimating=true;
+        if(open)prepareNavigation();
+        float target=open?1f:0f;
+        android.animation.ValueAnimator animator=android.animation.ValueAnimator.ofFloat(navigationProgress,target);
+        navigationAnimator=animator;
+        animator.setDuration(Math.max(100L,Math.round(300f*Math.abs(target-navigationProgress))));
+        animator.setInterpolator(new DecelerateInterpolator(1.7f));
+        animator.addUpdateListener(a->setNavigationProgress((Float)a.getAnimatedValue()));
+        animator.addListener(new android.animation.AnimatorListenerAdapter(){
+            @Override public void onAnimationEnd(android.animation.Animator a){
+                if(navigationAnimator!=a)return;
+                navigationAnimator=null;navigationAnimating=false;setNavigationProgress(target);
+                if(!open){
+                    navigationPanel.setVisibility(View.GONE);navigationScrim.setVisibility(View.GONE);
+                    root.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+                    if(Build.VERSION.SDK_INT>=31)navigationBackdrop.setRenderEffect(null);
+                }
+                if(after!=null)after.run();
+            }
+        });
+        animator.start();
+    }
+    private void showNavigation(){
+        if(navigationHost==null||navigationOpen||navigationAnimating||drawerDragging)return;
+        settleNavigation(true,null);
     }
     private void closeNavigation(Runnable after){
-        if(!navigationOpen&&!navigationAnimating){if(after!=null)after.run();return;}
-        navigationOpen=false;navigationAnimating=true;
-        root.animate().cancel();navigationPanel.animate().cancel();navigationScrim.animate().cancel();
-        navigationPanel.animate().translationX(-navigationWidth).setDuration(280).setInterpolator(new DecelerateInterpolator(1.7f)).start();
-        navigationScrim.animate().alpha(0f).setDuration(280).start();
-        root.animate().translationX(0).setDuration(280).setInterpolator(new DecelerateInterpolator(1.7f)).withEndAction(()->{
-            navigationAnimating=false;navigationPanel.setVisibility(View.GONE);navigationScrim.setVisibility(View.GONE);
-            root.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
-            if(after!=null)after.run();
-        }).start();
+        if(!navigationOpen&&!navigationAnimating&&navigationProgress==0f){if(after!=null)after.run();return;}
+        settleNavigation(false,after);
+    }
+    // Observe the activity's entire touch stream, including scrolling children. Only
+    // claim a horizontal swipe after direction lock; cancel the original target once.
+    private boolean horizontalControlAt(View view,float x,float y){
+        if(view.getVisibility()!=View.VISIBLE)return false;
+        android.graphics.Rect bounds=new android.graphics.Rect();
+        if(!view.getGlobalVisibleRect(bounds)||!bounds.contains((int)x,(int)y))return false;
+        if(view instanceof SeekBar||view instanceof Switch||view instanceof HorizontalScrollView||view instanceof EditText)return true;
+        if(view instanceof android.view.ViewGroup){
+            android.view.ViewGroup group=(android.view.ViewGroup)view;
+            for(int i=group.getChildCount()-1;i>=0;i--)
+                if(horizontalControlAt(group.getChildAt(i),x,y))return true;
+        }
+        return false;
+    }
+    private void resetDrawerGesture(){
+        drawerTracking=false;drawerDragging=false;
+        if(drawerVelocity!=null){drawerVelocity.recycle();drawerVelocity=null;}
+    }
+    @Override public boolean dispatchTouchEvent(android.view.MotionEvent event){
+        final int action=event.getActionMasked();
+        if(action==android.view.MotionEvent.ACTION_DOWN){
+            resetDrawerGesture();
+            if(navigationHost!=null&&!navigationAnimating&&!horizontalControlAt(navigationHost,event.getRawX(),event.getRawY())){
+                drawerTracking=true;drawerDownX=event.getX();drawerDownY=event.getY();
+                drawerOrigin=navigationProgress;
+                drawerVelocity=android.view.VelocityTracker.obtain();drawerVelocity.addMovement(event);
+            }
+            return super.dispatchTouchEvent(event);
+        }
+        if(!drawerTracking&&!drawerDragging)return super.dispatchTouchEvent(event);
+        if(drawerVelocity!=null)drawerVelocity.addMovement(event);
+        if(action==android.view.MotionEvent.ACTION_POINTER_DOWN||action==android.view.MotionEvent.ACTION_CANCEL){
+            boolean consumed=drawerDragging;
+            boolean originalOpen=drawerOrigin>.5f;
+            resetDrawerGesture();
+            if(consumed){settleNavigation(originalOpen,null);return true;}
+            return super.dispatchTouchEvent(event);
+        }
+        if(action==android.view.MotionEvent.ACTION_MOVE){
+            float dx=event.getX()-drawerDownX,dy=event.getY()-drawerDownY;
+            if(!drawerDragging){
+                int slop=android.view.ViewConfiguration.get(this).getScaledTouchSlop();
+                if(Math.abs(dy)>slop&&Math.abs(dy)>=Math.abs(dx)){resetDrawerGesture();return super.dispatchTouchEvent(event);}
+                if(Math.abs(dx)>slop&&Math.abs(dx)>1.35f*Math.abs(dy)){
+                    boolean correctDirection=drawerOrigin>.5f?dx<0:dx>0;
+                    if(!correctDirection){resetDrawerGesture();return super.dispatchTouchEvent(event);}
+                    android.view.MotionEvent cancel=android.view.MotionEvent.obtain(event);
+                    cancel.setAction(android.view.MotionEvent.ACTION_CANCEL);
+                    super.dispatchTouchEvent(cancel);cancel.recycle();
+                    drawerDragging=true;prepareNavigation();
+                    drawerDownX+=Math.signum(dx)*slop;
+                }
+            }
+            if(drawerDragging){
+                setNavigationProgress(drawerOrigin+(event.getX()-drawerDownX)/Math.max(1,navigationWidth));
+                return true;
+            }
+        }
+        if(action==android.view.MotionEvent.ACTION_UP){
+            if(drawerDragging){
+                float velocity=0f;
+                if(drawerVelocity!=null){drawerVelocity.computeCurrentVelocity(1000);velocity=drawerVelocity.getXVelocity();}
+                boolean open=Math.abs(velocity)>dp(550)?velocity>0:navigationProgress>=.5f;
+                resetDrawerGesture();settleNavigation(open,null);return true;
+            }
+            resetDrawerGesture();
+        }
+        return super.dispatchTouchEvent(event);
+    }
+    private TextView navigationItem(String name,int destination){
+        boolean selected=page==destination;
+        TextView item=text(name,16,selected?accent():fg(),selected);
+        item.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
+        item.setPadding(dp(13),0,dp(8),0);
+        item.setMinHeight(dp(48));item.setSingleLine(true);
+        item.setAutoSizeTextTypeUniformWithConfiguration(11,16,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        item.setSelected(selected);item.setFocusable(true);
+        GradientDrawable highlight=new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+            new int[]{selected?color(dark?"#3DC96C9D":"#36B76B9C"):Color.TRANSPARENT,Color.TRANSPARENT});
+        // No capsule or outline: only the selected row has a soft accent wash.
+        item.setBackground(new android.graphics.drawable.RippleDrawable(
+            ColorStateList.valueOf(color(dark?"#26FFFFFF":"#19000000")),highlight,
+            new android.graphics.drawable.ColorDrawable(Color.WHITE)));
+        item.setOnClickListener(v->{if(!navigationAnimating&&!drawerDragging)closeNavigation(()->navigate(destination));});
+        return item;
     }
     private void attachNavigation(){
-        navigationOpen=false;navigationAnimating=false;
+        navigationOpen=false;navigationAnimating=false;navigationProgress=0f;
         navigationHost=new FrameLayout(this);navigationHost.setBackgroundColor(bg());navigationHost.setClipChildren(true);
-        navigationWidth=Math.min(dp(280),Math.max(dp(180),getResources().getDisplayMetrics().widthPixels-dp(64)));
-        navigationPanel=vertical();navigationPanel.setBackgroundColor(bg());
-        navigationPanel.setPadding(dp(16)+insetLeft,dp(22)+insetTop,dp(14),dp(16)+insetBottom);
-        ScrollView navScroll=new ScrollView(this);navScroll.setFillViewport(true);
-        LinearLayout items=vertical();navScroll.addView(items);
-        navigationPanel.addView(navScroll,new LinearLayout.LayoutParams(-1,-1));
-        items.addView(text("SCM",30,fg(),true));gap(items,24);
-        String[] names={"Ярлыки","Батарея","Приложения","Автоматизации","Настройки"};
-        int[] pages={PAGE_SHORTCUTS,PAGE_STATS,PAGE_APPS,PAGE_AUTOMATIONS,PAGE_SETTINGS};
-        for(int i=0;i<pages.length;i++){
-            int next=pages[i];
-            TextView item=button(names[i],page==next,()->{if(!navigationAnimating)closeNavigation(()->navigate(next));});
-            item.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
-            item.setSingleLine(true);item.setAutoSizeTextTypeUniformWithConfiguration(11,15,1,android.util.TypedValue.COMPLEX_UNIT_SP);
-            items.addView(item,new LinearLayout.LayoutParams(-1,-2));gap(items,10);
-        }
-        navigationHost.addView(navigationPanel,new FrameLayout.LayoutParams(navigationWidth,-1,Gravity.LEFT));
-        navigationPanel.setVisibility(View.GONE);navigationPanel.setTranslationX(-navigationWidth);
+        int width=getResources().getDisplayMetrics().widthPixels;
+        navigationWidth=Math.min(dp(220),Math.max(dp(148),Math.round(width*.59f)));
+        navigationWidth=Math.min(navigationWidth,Math.max(1,width-dp(56)));
+        // A single stationary background is shared by the drawer and shifted page.
+        navigationBackdrop=new View(this);navigationBackdrop.setBackground(waves);
+        navigationHost.addView(navigationBackdrop,new FrameLayout.LayoutParams(-1,-1));
+        waves.setRunning(resumed);
         navigationHost.addView(root,new FrameLayout.LayoutParams(-1,-1));
-        navigationScrim=new View(this);navigationScrim.setBackgroundColor(Color.BLACK);
-        FrameLayout.LayoutParams scrimParams=new FrameLayout.LayoutParams(-1,-1);scrimParams.leftMargin=navigationWidth;
-        navigationHost.addView(navigationScrim,scrimParams);
+        navigationScrim=new View(this);
+        navigationScrim.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+            new int[]{Color.TRANSPARENT,Color.BLACK,Color.BLACK,Color.BLACK}));
+        navigationHost.addView(navigationScrim,new FrameLayout.LayoutParams(-1,-1));
         navigationScrim.setVisibility(View.GONE);navigationScrim.setOnClickListener(v->closeNavigation(null));
+        navigationPanel=vertical();
+        int tint=bg()&0x00FFFFFF;
+        navigationPanel.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+            new int[]{0xBA000000|tint,0xA9000000|tint,0xA0000000|tint,0x94000000|tint,
+                0x80000000|tint,0x54000000|tint,0x16000000|tint,tint}));
+        navigationPanel.setPadding(dp(12)+insetLeft,dp(14)+insetTop,dp(30),dp(12)+insetBottom);
+        ScrollView navScroll=new ScrollView(this);navScroll.setFillViewport(true);navScroll.setVerticalScrollBarEnabled(false);
+        LinearLayout items=vertical();navScroll.addView(items,new ScrollView.LayoutParams(-1,-2));
+        navigationPanel.addView(navScroll,new LinearLayout.LayoutParams(-1,-1));
+        TextView title=text("SCM",26,fg(),true);title.setPadding(dp(12),0,0,0);
+        items.addView(title,new LinearLayout.LayoutParams(-1,-2));gap(items,15);
+        String[] names={"Ярлыки","Батарея","Приложения","Автоматизации"};
+        int[] pages={PAGE_SHORTCUTS,PAGE_STATS,PAGE_APPS,PAGE_AUTOMATIONS};
+        for(int i=0;i<pages.length;i++)
+            items.addView(navigationItem(names[i],pages[i]),new LinearLayout.LayoutParams(-1,dp(48)));
+        // The weighted spacer keeps Settings against the safe bottom edge; compact
+        // landscape windows can scroll the complete menu instead of clipping it.
+        items.addView(new View(this),new LinearLayout.LayoutParams(1,0,1f));
+        gap(items,12);
+        items.addView(navigationItem("Настройки",PAGE_SETTINGS),new LinearLayout.LayoutParams(-1,dp(48)));
+        navigationHost.addView(navigationPanel,new FrameLayout.LayoutParams(navigationWidth+dp(24),-1,Gravity.LEFT));
+        navigationPanel.setVisibility(View.GONE);setNavigationProgress(0f);
         navigationHost.setOnApplyWindowInsetsListener((v,insets)->{
             applyDrawerInsets(insets);return insets;
         });
@@ -361,7 +499,7 @@ public final class MainActivity extends Activity {
             android.graphics.Insets safe=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
             left=safe.left;top=safe.top;bottom=safe.bottom;
         }else{left=insets.getSystemWindowInsetLeft();top=insets.getSystemWindowInsetTop();bottom=insets.getSystemWindowInsetBottom();}
-        navigationPanel.setPadding(dp(16)+left,dp(22)+top,dp(14),dp(16)+bottom);
+        navigationPanel.setPadding(dp(12)+left,dp(14)+top,dp(30),dp(12)+bottom);
     }
     private void automationPage(){
         heading(body,"Автоматизации","");
@@ -516,11 +654,10 @@ public final class MainActivity extends Activity {
         if(batteryPageScroll!=null)batteryPageScroll.removeCallbacks(batteryPageRefresh);
         appsList=null;batteryPageItems=null;batteryPageStatus=null;batteryPageSwitch=null;batteryPageScroll=null;
         renderedPage=page;
+        cancelNavigationAnimation();resetDrawerGesture();
+        if(navigationBackdrop!=null)navigationBackdrop.setBackground(null);
         if(root!=null){root.animate().cancel();root.setBackground(null);}
-        if(navigationPanel!=null)navigationPanel.animate().cancel();
-        if(navigationScrim!=null)navigationScrim.animate().cancel();
         root=vertical();if(waves==null) waves=new WaveBackground(dark,getResources().getDisplayMetrics().density);
-        root.setBackground(waves);waves.setRunning(resumed);
         getWindow().setStatusBarColor(Color.TRANSPARENT);getWindow().setNavigationBarColor(Color.TRANSPARENT);
         if(Build.VERSION.SDK_INT>=29){getWindow().setStatusBarContrastEnforced(false);getWindow().setNavigationBarContrastEnforced(false);}
 

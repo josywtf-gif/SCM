@@ -39,7 +39,7 @@ public final class MainActivity extends Activity {
     private boolean dark, updateBusy, promptInFlight, shizukuAsked, installAsked, permissionDialog, externalPermission, resumed, tileChanging;
     private boolean monitorChanging, monitorSyncing, monitorPermissionPending, monitorPermissionOnly;
     private boolean protectionDndPending;
-    private static final int PAGE_SHORTCUTS=0, PAGE_SETTINGS=1, PAGE_APPS=2, PAGE_STATS=3;
+    private static final int PAGE_SHORTCUTS=0, PAGE_SETTINGS=1, PAGE_APPS=2, PAGE_STATS=3, PAGE_AUTOMATIONS=4;
     private int page=PAGE_SHORTCUTS, settingsReturnPage=PAGE_SHORTCUTS, percent=-1, renderedPage=-1;
     private UpdatePhase displayedUpdatePhase;
     private android.app.Dialog aboutDialog;
@@ -72,7 +72,9 @@ public final class MainActivity extends Activity {
     private final android.content.BroadcastReceiver protectionState=new android.content.BroadcastReceiver(){
         @Override public void onReceive(android.content.Context context,Intent intent){
             if(!resumed||isDestroyed())return;
-            if(BatteryMonitorService.STATE_CHANGED.equals(intent.getAction())){
+            if(AutomationService.STATE_CHANGED.equals(intent.getAction())){
+                if(page==PAGE_AUTOMATIONS)render();
+            }else if(BatteryMonitorService.STATE_CHANGED.equals(intent.getAction())){
                 if(page==PAGE_STATS)requestBatteryPageUpdate();
             }else if(page==PAGE_SHORTCUTS)render();
         }
@@ -109,13 +111,14 @@ public final class MainActivity extends Activity {
         configureWindow();
         android.content.IntentFilter protectionFilter=new android.content.IntentFilter(ProtectionService.STATE_CHANGED);
         protectionFilter.addAction(BatteryMonitorService.STATE_CHANGED);
+        protectionFilter.addAction(AutomationService.STATE_CHANGED);
         if(Build.VERSION.SDK_INT>=33)registerReceiver(protectionState,protectionFilter,android.content.Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(protectionState,protectionFilter);
         if(b!=null){
             int savedPage=b.getInt("page",PAGE_SHORTCUTS);
-            page=savedPage==PAGE_APPS||savedPage==PAGE_SETTINGS||savedPage==PAGE_STATS?savedPage:PAGE_SHORTCUTS;
+            page=savedPage==PAGE_APPS||savedPage==PAGE_SETTINGS||savedPage==PAGE_STATS||savedPage==PAGE_AUTOMATIONS?savedPage:PAGE_SHORTCUTS;
             int previous=b.getInt("settingsReturnPage",PAGE_SHORTCUTS);
-            settingsReturnPage=previous==PAGE_APPS||previous==PAGE_STATS?previous:PAGE_SHORTCUTS;
+            settingsReturnPage=previous==PAGE_APPS||previous==PAGE_STATS||previous==PAGE_AUTOMATIONS?previous:PAGE_SHORTCUTS;
             appsQuery=b.getString("appsQuery","");
             appsPosition=Math.max(0,b.getInt("appsPosition",0));
             appsOffset=b.getInt("appsOffset",0);
@@ -124,6 +127,7 @@ public final class MainActivity extends Activity {
             protectionDndPending=b.getBoolean("protectionDndPending",false);
         }
         if(getIntent().getBooleanExtra("monitor_permission",false)){monitorPermissionOnly=true;getIntent().removeExtra("monitor_permission");}
+        if(getIntent().getBooleanExtra("open_automations",false)){page=PAGE_AUTOMATIONS;getIntent().removeExtra("open_automations");}
         render();
         Shizuku.addRequestPermissionResultListener(permissionListener);
         Shizuku.addBinderDeadListener(binderDead);
@@ -133,6 +137,7 @@ public final class MainActivity extends Activity {
         super.onResume();
         resumed=true;
         BatteryMonitorService.resumeIfEnabled(this);
+        AutomationService.sync(this);
         if(waves!=null) waves.setRunning(true);
         externalPermission=false;
         if(protectionDndPending){
@@ -160,12 +165,13 @@ public final class MainActivity extends Activity {
     @Override public void onBackPressed() {
         if(aboutDialog!=null&&aboutDialog.isShowing())aboutDialog.dismiss();
         else if(page==PAGE_SETTINGS) navigate(settingsReturnPage);
-        else if(page==PAGE_APPS||page==PAGE_STATS) navigate(PAGE_SHORTCUTS);
+        else if(page==PAGE_APPS||page==PAGE_STATS||page==PAGE_AUTOMATIONS) navigate(PAGE_SHORTCUTS);
         else super.onBackPressed();
     }
     @Override protected void onSaveInstanceState(Bundle out) { rememberAppsPosition();out.putString("appsQuery",appsQuery);out.putInt("appsPosition",appsPosition);out.putInt("appsOffset",appsOffset);out.putInt("page",page);out.putInt("settingsReturnPage",settingsReturnPage);out.putBoolean("monitorPending",monitorPermissionPending);out.putBoolean("monitorPermissionOnly",monitorPermissionOnly);out.putBoolean("protectionDndPending",protectionDndPending);super.onSaveInstanceState(out); }
     @Override protected void onNewIntent(Intent intent){
         super.onNewIntent(intent);setIntent(intent);
+        if(intent.getBooleanExtra("open_automations",false)){intent.removeExtra("open_automations");navigate(PAGE_AUTOMATIONS);}
         if(intent.getBooleanExtra("monitor_permission",false)){
             intent.removeExtra("monitor_permission");monitorPermissionOnly=true;
             if(resumed)root.post(this::maybePromptPermissions);
@@ -270,22 +276,120 @@ public final class MainActivity extends Activity {
     }
     private void heading(LinearLayout parent,String title,String subtitle){
         LinearLayout row=horizontal();
-        TextView label=text(title,31,fg(),true);
+        TextView menu=text("☰",25,fg(),false);
+        menu.setGravity(Gravity.CENTER);menu.setBackground(controlGlass(false,24));
+        menu.setContentDescription("Меню");menu.setFocusable(true);pressMotion(menu);
+        menu.setOnClickListener(v->showNavigation());
+        LinearLayout.LayoutParams mp=new LinearLayout.LayoutParams(dp(48),dp(48));
+        mp.setMargins(0,0,dp(12),0);row.addView(menu,mp);
+        TextView label=text(title,28,fg(),true);
+        label.setSingleLine(true);label.setAutoSizeTextTypeUniformWithConfiguration(19,28,1,android.util.TypedValue.COMPLEX_UNIT_SP);
         row.addView(label,new LinearLayout.LayoutParams(0,-2,1));
-        if(page!=PAGE_SETTINGS){
-            TextView shortcut=text("⚙",25,fg(),false);
-            shortcut.setGravity(Gravity.CENTER);
-            shortcut.setBackground(controlGlass(false,24));
-            shortcut.setContentDescription("Настройки");
-            shortcut.setFocusable(true);pressMotion(shortcut);
-            shortcut.setOnClickListener(v->navigate(PAGE_SETTINGS));
-            LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(dp(48),dp(48));
-            sp.setMargins(dp(10),0,0,0);
-            row.addView(shortcut,sp);
-        }
         header.addView(row,new LinearLayout.LayoutParams(-1,-2));gap(header,5);
         if(!subtitle.isEmpty())header.addView(text(subtitle,15,muted(),false));
         gap(header,page==PAGE_APPS?12:22);
+    }
+    private void showNavigation(){
+        android.app.Dialog dialog=new android.app.Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout panel=vertical();panel.setBackground(rounded(bg(),26));pad(panel,20);
+        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.addView(panel);
+        panel.addView(text("SCM",30,fg(),true));gap(panel,24);
+        String[] names={"Ярлыки","Батарея","Приложения","Автоматизации","Настройки"};
+        int[] pages={PAGE_SHORTCUTS,PAGE_STATS,PAGE_APPS,PAGE_AUTOMATIONS,PAGE_SETTINGS};
+        for(int i=0;i<pages.length;i++){
+            int next=pages[i];
+            TextView item=button(names[i],page==next,()->{dialog.dismiss();navigate(next);});
+            item.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
+            panel.addView(item,new LinearLayout.LayoutParams(-1,-2));gap(panel,10);
+        }
+        dialog.setContentView(scroll);dialog.setCanceledOnTouchOutside(true);
+        dialog.show();
+        Window w=dialog.getWindow();
+        if(w!=null){
+            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);w.setDimAmount(.40f);
+            w.setGravity(Gravity.START|Gravity.TOP);
+            w.setLayout(Math.min(dp(310),getResources().getDisplayMetrics().widthPixels-dp(42)),-1);
+        }
+    }
+    private void automationPage(){
+        heading(body,"Автоматизации","");
+        addButton(body,"+ Добавить действие",true,()->editAutomation(-1));
+        gap(body,16);
+        boolean any=false;
+        for(int i=0;i<2;i++){
+            final int trigger=i;
+            int action=AutomationRules.get(this,trigger);
+            if(action==0)continue;
+            any=true;
+            LinearLayout c=card(body),row=horizontal(),labels=vertical();
+            labels.addView(text(AutomationRules.triggerName(trigger),18,fg(),true));
+            gap(labels,5);labels.addView(text(AutomationRules.actionName(action),15,muted(),false));
+            String status=AutomationRules.status(this,trigger);
+            if(action>0&&!status.isEmpty()){gap(labels,6);labels.addView(text(status,12,muted(),false));}
+            row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+            Switch enabled=new Switch(this);enabled.setChecked(action>0);
+            enabled.setContentDescription("Включить правило: "+AutomationRules.triggerName(trigger));
+            enabled.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
+            enabled.setTrackTintList(ColorStateList.valueOf(action>0?accent():muted()));
+            enabled.setOnCheckedChangeListener((b,on)->{
+                AutomationRules.set(this,trigger,on?Math.abs(action):-Math.abs(action));
+                AutomationService.sync(this);render();
+            });
+            row.addView(enabled);c.addView(row);
+            c.setClickable(true);c.setFocusable(true);pressMotion(c);
+            c.setOnClickListener(v->editAutomation(trigger));
+        }
+        if(!any){
+            LinearLayout empty=card(body);
+            empty.addView(text("Нет действий",19,fg(),true));gap(empty,6);
+            empty.addView(text("Выберите условие и действие или добавьте готовый сценарий.",14,muted(),false));
+            addButton(empty,"VPN при отключении Wi-Fi",false,()->{
+                AutomationRules.set(this,AutomationRules.WIFI_DISCONNECTED,AutomationRules.CONNECT);
+                AutomationRules.set(this,AutomationRules.WIFI_CONNECTED,AutomationRules.DISCONNECT);
+                AutomationService.sync(this);render();
+            });
+        }
+        if(AutomationRules.active(this)&&!RateController.ready()){
+            LinearLayout access=card(body);access.addView(text("Нужен доступ Shizuku",16,fg(),true));
+            addButton(access,"Подключить",false,this::requestShizuku);
+        }
+    }
+    private void editAutomation(int original){
+        if(original<0&&AutomationRules.get(this,0)!=0&&AutomationRules.get(this,1)!=0){
+            toast("Оба условия уже настроены. Нажмите на правило для изменения.");return;
+        }
+        LinearLayout panel=vertical();pad(panel,20);
+        panel.addView(text("При",14,muted(),true));
+        Spinner trigger=new Spinner(this);
+        ArrayAdapter<String> triggers=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,
+            new String[]{AutomationRules.triggerName(0),AutomationRules.triggerName(1)});
+        triggers.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);trigger.setAdapter(triggers);
+        trigger.setSelection(original>=0?original:AutomationRules.get(this,0)==0?0:1);
+        panel.addView(trigger,new LinearLayout.LayoutParams(-1,dp(52)));gap(panel,14);
+        panel.addView(text("Выполнить",14,muted(),true));
+        Spinner action=new Spinner(this);
+        ArrayAdapter<String> actions=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,
+            new String[]{AutomationRules.actionName(AutomationRules.CONNECT),AutomationRules.actionName(AutomationRules.DISCONNECT)});
+        actions.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);action.setAdapter(actions);
+        action.setSelection(original<0?(trigger.getSelectedItemPosition()==0?1:0):Math.abs(AutomationRules.get(this,original))-1);
+        panel.addView(action,new LinearLayout.LayoutParams(-1,dp(52)));
+        AlertDialog.Builder builder=new AlertDialog.Builder(this).setTitle(original<0?"Добавить действие":"Изменить действие")
+            .setView(panel).setNegativeButton("Отмена",null).setPositiveButton("Сохранить",null);
+        if(original>=0)builder.setNeutralButton("Удалить",(dialog,which)->{
+            AutomationRules.set(this,original,0);AutomationService.sync(this);render();
+        });
+        AlertDialog dialog=builder.create();dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            int next=trigger.getSelectedItemPosition(),value=action.getSelectedItemPosition()+1;
+            if(next!=original&&AutomationRules.get(this,next)!=0){toast("Это условие уже настроено");return;}
+            if(original>=0){
+                if(AutomationRules.get(this,original)<0)value=-value;
+                if(original!=next)AutomationRules.set(this,original,0);
+            }
+            AutomationRules.set(this,next,value);dialog.dismiss();AutomationService.sync(this);render();
+        });
     }
     private void configureWindow(){
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
@@ -321,7 +425,7 @@ public final class MainActivity extends Activity {
     }
     private void applyOverlayPadding(LinearLayout title,LinearLayout footer){
         title.setPadding(dp(20)+insetLeft,dp(23)+insetTop,dp(20)+insetRight,0);
-        footer.setPadding(dp(20)+insetLeft,dp(14),dp(20)+insetRight,dp(12)+Math.max(insetBottom,keyboardBottom));
+        footer.setPadding(0,0,0,Math.max(insetBottom,keyboardBottom));
     }
     private void render(){
         if(isFinishing()||isDestroyed()) return;
@@ -344,7 +448,7 @@ public final class MainActivity extends Activity {
         header.setBackground(overlayShade(true));
         final LinearLayout overlayHeader=header;
         final LinearLayout overlayFooter=vertical();
-        overlayFooter.setBackground(overlayShade(false));
+        overlayFooter.setBackground(null);
         overlayFooter.setClipChildren(false);
         overlayFooter.setClipToPadding(false);
         applyOverlayPadding(overlayHeader,overlayFooter);
@@ -399,23 +503,11 @@ public final class MainActivity extends Activity {
         stage.addView(overlayHeader,new FrameLayout.LayoutParams(-1,-2,Gravity.TOP));
         stage.addView(overlayFooter,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
         root.addView(stage,new LinearLayout.LayoutParams(-1,0,1));
-        if(page==PAGE_SETTINGS){settings();settingsFooter(overlayFooter);}
-        else {
-            if(page==PAGE_SHORTCUTS)home();else if(page==PAGE_STATS)batteryPage();else if(page==PAGE_APPS)applications();
-            LinearLayout nav=horizontal();
-            String[] names={"Ярлыки","Батарея","Приложения"};
-            int[] pages={PAGE_SHORTCUTS,PAGE_STATS,PAGE_APPS};
-            for(int i=0;i<pages.length;i++){
-                final int next=pages[i];boolean selected=page==next;
-                TextView b=text(names[i],13,selected?selectedText():muted(),true);b.setGravity(Gravity.CENTER);b.setSingleLine(true);b.setAutoSizeTextTypeUniformWithConfiguration(10,13,1,android.util.TypedValue.COMPLEX_UNIT_SP);
-                b.setBackground(controlGlass(selected,25));b.setSelected(selected);
-                b.setMinHeight(dp(49));b.setFocusable(true);pressMotion(b);b.setOnClickListener(v->navigate(next));
-                if(i>0)nav.addView(new View(this),new LinearLayout.LayoutParams(dp(6),1));
-                nav.addView(b,new LinearLayout.LayoutParams(0,-2,1));
-            }
-            nav.setBackground(null);
-            overlayFooter.addView(nav,new LinearLayout.LayoutParams(-1,-2));
-        }
+        if(page==PAGE_SETTINGS){settings();settingsFooter(body);}
+        else if(page==PAGE_SHORTCUTS)home();
+        else if(page==PAGE_STATS)batteryPage();
+        else if(page==PAGE_APPS)applications();
+        else if(page==PAGE_AUTOMATIONS)automationPage();
         setContentView(root);
         if(page==PAGE_APPS)root.requestFocus();
         if(pageChanged){enterMotion(scroll,8,220);enterMotion(header,4,190);}

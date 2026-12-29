@@ -315,81 +315,113 @@ public final class MainActivity extends Activity {
     }
     private void automationPage(){
         heading(body,"Автоматизации","");
-        addButton(body,"+ Добавить действие",true,()->editAutomation(-1));
-        gap(body,16);
-        boolean any=false;
-        for(int i=0;i<2;i++){
-            final int trigger=i;
-            int action=AutomationRules.get(this,trigger);
-            if(action==0)continue;
-            any=true;
+        addButton(body,"+ Добавить действие",true,()->editAutomation(null));gap(body,16);
+        java.util.List<AutomationRules.Rule> rules=AutomationRules.load(this);
+        for(AutomationRules.Rule rule:rules){
             LinearLayout c=card(body),row=horizontal(),labels=vertical();
-            labels.addView(text(AutomationRules.triggerName(trigger),18,fg(),true));
-            gap(labels,5);labels.addView(text(AutomationRules.actionName(action),15,muted(),false));
-            String status=AutomationRules.status(this,trigger);
-            if(action>0&&!status.isEmpty()){gap(labels,6);labels.addView(text(status,12,muted(),false));}
+            labels.addView(text(rule.name.isEmpty()?AutomationRules.TRIGGERS[rule.trigger]:rule.name,18,fg(),true));
+            gap(labels,5);labels.addView(text("При: "+AutomationRules.TRIGGERS[rule.trigger],14,muted(),false));
+            for(AutomationRules.Step step:rule.steps){gap(labels,3);labels.addView(text("› "+step.label(),14,fg(),false));}
+            if(rule.condition!=0){gap(labels,4);labels.addView(text(AutomationRules.CONDITIONS[rule.condition],13,muted(),false));}
+            String status=AutomationRules.status(this,rule.id);
+            if(rule.enabled&&!status.isEmpty()){gap(labels,5);labels.addView(text(status,12,muted(),false));}
             row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
-            Switch enabled=new Switch(this);enabled.setChecked(action>0);
-            enabled.setContentDescription("Включить правило: "+AutomationRules.triggerName(trigger));
-            enabled.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
-            enabled.setTrackTintList(ColorStateList.valueOf(action>0?accent():muted()));
-            enabled.setOnCheckedChangeListener((b,on)->{
-                AutomationRules.set(this,trigger,on?Math.abs(action):-Math.abs(action));
-                AutomationService.sync(this);render();
-            });
-            row.addView(enabled);c.addView(row);
-            c.setClickable(true);c.setFocusable(true);pressMotion(c);
-            c.setOnClickListener(v->editAutomation(trigger));
+            Switch enabled=new Switch(this);enabled.setChecked(rule.enabled);
+            enabled.setContentDescription("Включить "+rule.name);enabled.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
+            enabled.setTrackTintList(ColorStateList.valueOf(rule.enabled?accent():muted()));
+            enabled.setOnCheckedChangeListener((v,on)->{AutomationRules.put(this,rule.enabled(on));AutomationService.sync(this);render();});
+            row.addView(enabled);c.addView(row);c.setClickable(true);c.setFocusable(true);pressMotion(c);
+            c.setOnClickListener(v->editAutomation(rule));
         }
-        if(!any){
-            LinearLayout empty=card(body);
-            empty.addView(text("Нет действий",19,fg(),true));gap(empty,6);
-            empty.addView(text("Выберите условие и действие или добавьте готовый сценарий.",14,muted(),false));
-            addButton(empty,"VPN при отключении Wi-Fi",false,()->{
-                AutomationRules.set(this,AutomationRules.WIFI_DISCONNECTED,AutomationRules.CONNECT);
-                AutomationRules.set(this,AutomationRules.WIFI_CONNECTED,AutomationRules.DISCONNECT);
-                AutomationService.sync(this);render();
-            });
+        if(rules.isEmpty()){
+            LinearLayout empty=card(body);empty.addView(text("Нет автоматизаций",19,fg(),true));
+            addButton(empty,"VPN при отключении Wi-Fi",false,()->{AutomationRules.template(this);AutomationService.sync(this);render();});
         }
         if(AutomationRules.active(this)&&!RateController.ready()){
-            LinearLayout access=card(body);access.addView(text("Нужен доступ Shizuku",16,fg(),true));
+            LinearLayout access=card(body);access.addView(text("Для системных действий нужен Shizuku",16,fg(),true));
             addButton(access,"Подключить",false,this::requestShizuku);
         }
     }
-    private void editAutomation(int original){
-        if(original<0&&AutomationRules.get(this,0)!=0&&AutomationRules.get(this,1)!=0){
-            toast("Оба условия уже настроены. Нажмите на правило для изменения.");return;
-        }
-        LinearLayout panel=vertical();pad(panel,20);
-        panel.addView(text("При",14,muted(),true));
-        Spinner trigger=new Spinner(this);
-        ArrayAdapter<String> triggers=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,
-            new String[]{AutomationRules.triggerName(0),AutomationRules.triggerName(1)});
-        triggers.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);trigger.setAdapter(triggers);
-        trigger.setSelection(original>=0?original:AutomationRules.get(this,0)==0?0:1);
-        panel.addView(trigger,new LinearLayout.LayoutParams(-1,dp(52)));gap(panel,14);
-        panel.addView(text("Выполнить",14,muted(),true));
-        Spinner action=new Spinner(this);
-        ArrayAdapter<String> actions=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,
-            new String[]{AutomationRules.actionName(AutomationRules.CONNECT),AutomationRules.actionName(AutomationRules.DISCONNECT)});
-        actions.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);action.setAdapter(actions);
-        action.setSelection(original<0?(trigger.getSelectedItemPosition()==0?1:0):Math.abs(AutomationRules.get(this,original))-1);
-        panel.addView(action,new LinearLayout.LayoutParams(-1,dp(52)));
-        AlertDialog.Builder builder=new AlertDialog.Builder(this).setTitle(original<0?"Добавить действие":"Изменить действие")
-            .setView(panel).setNegativeButton("Отмена",null).setPositiveButton("Сохранить",null);
-        if(original>=0)builder.setNeutralButton("Удалить",(dialog,which)->{
-            AutomationRules.set(this,original,0);AutomationService.sync(this);render();
-        });
-        AlertDialog dialog=builder.create();dialog.show();
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
-            int next=trigger.getSelectedItemPosition(),value=action.getSelectedItemPosition()+1;
-            if(next!=original&&AutomationRules.get(this,next)!=0){toast("Это условие уже настроено");return;}
-            if(original>=0){
-                if(AutomationRules.get(this,original)<0)value=-value;
-                if(original!=next)AutomationRules.set(this,original,0);
+    private Spinner automationSpinner(String[] entries,int selected){
+        Spinner spinner=new Spinner(this);
+        ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,entries);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spinner.setAdapter(adapter);spinner.setSelection(selected);return spinner;
+    }
+    private void editAutomation(AutomationRules.Rule original){
+        android.app.Dialog dialog=new android.app.Dialog(this);dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        ScrollView scroll=new ScrollView(this);LinearLayout panel=vertical();pad(panel,20);panel.setBackground(rounded(bg(),26));scroll.addView(panel);
+        panel.addView(text(original==null?"Новое правило":"Изменить правило",23,fg(),true));gap(panel,12);
+        EditText name=new EditText(this);name.setSingleLine(true);name.setHint("Название");name.setTextColor(fg());name.setHintTextColor(muted());
+        if(original!=null)name.setText(original.name);panel.addView(name,new LinearLayout.LayoutParams(-1,-2));gap(panel,14);
+        panel.addView(text("Когда",16,accent(),true));
+        Spinner trigger=automationSpinner(AutomationRules.TRIGGERS,original==null?1:original.trigger);
+        panel.addView(trigger,new LinearLayout.LayoutParams(-1,dp(52)));gap(panel,12);
+        panel.addView(text("Выполнить",16,accent(),true));gap(panel,8);
+        java.util.ArrayList<AutomationRules.Step> steps=new java.util.ArrayList<>();
+        if(original!=null)steps.addAll(original.steps);
+        LinearLayout items=vertical();panel.addView(items);
+        rebuildAutomationSteps(items,steps);
+        addButton(panel,"+ Действие",false,()->chooseAutomationStep(null,s->{steps.add(s);rebuildAutomationSteps(items,steps);}));
+        gap(panel,16);panel.addView(text("Только если",16,accent(),true));
+        Spinner condition=automationSpinner(AutomationRules.CONDITIONS,original==null?0:original.condition);
+        panel.addView(condition,new LinearLayout.LayoutParams(-1,dp(52)));
+        addButton(panel,"Сохранить",true,()->{
+            if(steps.isEmpty()){toast("Добавьте хотя бы одно действие");return;}
+            int event=trigger.getSelectedItemPosition();
+            for(AutomationRules.Step s:steps)if((event==0&&s.type==3)||(event==1&&s.type==2)){
+                toast("Это действие может создать цикл Wi-Fi. Выберите другое событие.");return;
             }
-            AutomationRules.set(this,next,value);dialog.dismiss();AutomationService.sync(this);render();
+            String title=name.getText().toString().trim();if(title.isEmpty())title=AutomationRules.TRIGGERS[event];
+            AutomationRules.put(this,new AutomationRules.Rule(original==null?java.util.UUID.randomUUID().toString():original.id,title,event,
+                condition.getSelectedItemPosition(),original==null||original.enabled,steps));
+            dialog.dismiss();AutomationService.sync(this);render();
         });
+        if(original!=null)addButton(panel,"Удалить правило",false,()->{AutomationRules.remove(this,original.id);dialog.dismiss();AutomationService.sync(this);render();});
+        addButton(panel,"Отмена",false,dialog::dismiss);
+        dialog.setContentView(scroll);dialog.show();Window w=dialog.getWindow();
+        if(w!=null){w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));w.setLayout(Math.min(dp(420),getResources().getDisplayMetrics().widthPixels-dp(24)),-2);w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);}
+    }
+    private void rebuildAutomationSteps(LinearLayout items,java.util.ArrayList<AutomationRules.Step> steps){
+        items.removeAllViews();
+        for(int i=0;i<steps.size();i++){
+            int index=i;LinearLayout row=horizontal();row.setBackground(glass(false,18));pad(row,8);
+            TextView label=text((i+1)+". "+steps.get(i).label(),14,fg(),false);
+            row.addView(label,new LinearLayout.LayoutParams(0,-2,1));
+            label.setOnClickListener(v->chooseAutomationStep(steps.get(index),s->{steps.set(index,s);rebuildAutomationSteps(items,steps);}));
+            if(i>0){TextView up=text("↑",20,fg(),true);up.setGravity(Gravity.CENTER);up.setContentDescription("Переместить выше");row.addView(up,new LinearLayout.LayoutParams(dp(40),dp(42)));up.setOnClickListener(v->{java.util.Collections.swap(steps,index,index-1);rebuildAutomationSteps(items,steps);});}
+            TextView remove=text("×",24,fg(),true);remove.setGravity(Gravity.CENTER);remove.setContentDescription("Удалить действие");
+            row.addView(remove,new LinearLayout.LayoutParams(dp(42),dp(42)));remove.setOnClickListener(v->{steps.remove(index);rebuildAutomationSteps(items,steps);});
+            items.addView(row,new LinearLayout.LayoutParams(-1,-2));gap(items,6);
+        }
+    }
+    private void chooseAutomationStep(AutomationRules.Step previous,java.util.function.Consumer<AutomationRules.Step> done){
+        new AlertDialog.Builder(this).setTitle("Выберите действие").setItems(AutomationRules.ACTIONS,(d,type)->{
+            String prior=previous!=null&&previous.type==type?previous.value:"";
+            if(type==6){
+                Intent launcher=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+                java.util.List<android.content.pm.ResolveInfo> apps=getPackageManager().queryIntentActivities(launcher,0);
+                apps.sort((a,b)->a.loadLabel(getPackageManager()).toString().compareToIgnoreCase(b.loadLabel(getPackageManager()).toString()));
+                String[] labels=new String[apps.size()];for(int i=0;i<labels.length;i++)labels[i]=apps.get(i).loadLabel(getPackageManager()).toString();
+                new AlertDialog.Builder(this).setTitle("Приложение").setItems(labels,(x,index)->{
+                    android.content.pm.ActivityInfo a=apps.get(index).activityInfo;
+                    done.accept(new AutomationRules.Step(type,new android.content.ComponentName(a.packageName,a.name).flattenToString()));
+                }).setNegativeButton("Отмена",null).show();return;
+            }
+            if(type==4||type==5||type==7||type==8){
+                EditText value=new EditText(this);value.setSingleLine(true);value.setText(prior);
+                value.setHint(type==4||type==5?"0–100":type==7?"https://… или app://…":"Текст уведомления");
+                if(type==4||type==5)value.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+                AlertDialog input=new AlertDialog.Builder(this).setTitle(AutomationRules.ACTIONS[type]).setView(value).setNegativeButton("Отмена",null).setPositiveButton("Добавить",null).create();input.show();
+                input.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+                    String val=value.getText().toString().trim();
+                    if(type==4||type==5){try{int n=Integer.parseInt(val);if(n<0||n>100)throw new NumberFormatException();}catch(NumberFormatException e){value.setError("От 0 до 100");return;}}
+                    else if(val.isEmpty()||type==7&&(!val.matches("[A-Za-z][A-Za-z0-9+.-]*:.*")||val.startsWith("intent:")||val.startsWith("file:"))){value.setError("Укажите допустимое значение");return;}
+                    done.accept(new AutomationRules.Step(type,val));input.dismiss();
+                });return;
+            }
+            done.accept(new AutomationRules.Step(type,""));
+        }).setNegativeButton("Отмена",null).show();
     }
     private void configureWindow(){
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
